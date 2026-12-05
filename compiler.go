@@ -343,7 +343,8 @@ func fullPathForFilename(node clvm.NodePtr, filename string, searchPaths []strin
 			return p, nil
 		}
 	}
-	return "", compileError(node, "can't open file")
+	// clvm_tools says only "can't open file"; the name says which
+	return "", compileError(node, "can't open file "+filename)
 }
 
 func (c *Compiler) opSetSymbolTable(a *clvm.Allocator, args clvm.NodePtr) (clvm.NodePtr, error) {
