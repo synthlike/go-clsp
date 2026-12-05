@@ -6,7 +6,116 @@ A Go implementation of the classic Chialisp compiler, ported from
 compiles Chialisp to CLVM and runs on
 [go-clvm](https://github.com/synthlike/go-clvm).
 
+It follows clvm_tools_rs, which the Chia tools use today, and aims to give
+the same compiled programs, results, costs and error text. It covers:
+
+- the reader, assembler and disassembler (`opc`/`opd` text);
+- `mod` with `defun`, `defun-inline` (including argument destructuring),
+  `defmacro`, `defconstant`, `defconst`, `include` and `embed-file`;
+- `qq`/`unquote`, `lambda`, `@` captures and the default macros (`list`,
+  `if`, `function`, `/`, …);
+- the optimizer, with clvm_tools_rs's passes, order and quirks;
+- operator sets 0–2 (`--operators-version`) and runtime prints.
+
+Modern Chialisp (`(include *standard-cl-NN*)`, `*strict-cl-21*`) and the
+`*bitconst*` dialect are not implemented; `Dialect` detects them.
+
+## Library
+
+```go
+import (
+	clsp "github.com/synthlike/go-clsp"
+	clvm "github.com/synthlike/go-clvm"
+)
+
+a := clvm.NewAllocator()
+c := clsp.NewCompiler("include") // include search paths
+puzzle, err := c.Compile(a, `(mod (X) (defun square (n) (* n n)) (square (+ X 1)))`)
+if err != nil {
+	// a *clsp.SyntaxError, or a *clvm.EvalErr from compilation
+}
+fmt.Println(clsp.Disassemble(a, puzzle, clsp.OperatorsLatestVersion))
+// (a (q 2 2 (c 2 (c (+ 5 (q . 1)) ()))) (c (q 18 5 5) 1))
+
+env, _ := clsp.Assemble(a, "(4)")
+res, _ := clvm.RunProgram(a, clvm.NewChiaDialect(0), puzzle, env, 0)
+fmt.Println(clsp.Disassemble(a, res.Node, clsp.OperatorsLatestVersion)) // 25
+```
+
+| Area | API |
+| --- | --- |
+| Compiling | `NewCompiler(searchPaths...)`, `Compile` (source text), `Run` (what the `run` tool does, with its cost accounting); `Compiler.SourceFile`, `OperatorsVersion`, `ExtraSymbols` |
+| Results | `Compiler.Symbols` (tree hash to name for compiled functions and constants), `TakePrints` (runtime prints) |
+| Text | `Assemble`, `Disassemble` (operator keywords for an operator version), `DisassembleData`, `KeywordToAtom`, `KeywordFromAtom` |
+| Hex | `DecodeHex` (the classic tools' lenient hex reader) |
+| Dialects | `Dialect` returns the dialect a program includes, or "" for classic |
+
+The `Compiler` is itself a go-clvm `Dialect`: compilation runs as CLVM, with
+`com`, `opt` and the other compiler operators added to the Chia operators.
+
+## Commands
+
+`cmd/run`, `cmd/opc` and `cmd/opd` follow the clvm_tools commands:
+
+```console
+$ go build ./cmd/run ./cmd/opc ./cmd/opd
+$ ./run '(mod (X) (defun square (n) (* n n)) (square (+ X 1)))'
+(a (q 2 2 (c 2 (c (+ 5 (q . 1)) ()))) (c (q 18 5 5) 1))
+$ ./run '(a (mod (X) (defun square (n) (* n n)) (square (+ X 1))) (q 4))'
+25
+$ ./run -c -s 0 '(a (q 2 2 (c 2 (c (+ 5 (q . 1)) ()))) (c (q 18 5 5) 1))' '(4)'
+cost = 2500
+25
+$ ./opc '(+ 2 (q . 1))'
+ff10ff02ffff010180
+$ ./opd ff10ff02ffff010180
+(+ 2 (q . 1))
+```
+
+`run -s 0` runs plain CLVM, like `brun`. `run` takes `-c`, `-d`, `-x`, `-n`,
+`-i DIR`, `-m`, `-g`, `--quiet`, `--operators-version` and
+`--fail-on-error`; tracing (`-v`, `-t`, `-y`) is not implemented. Unlike
+clvm_tools_rs, `run` writes a symbol table only with
+`--symbol-output-file FILE`, and `-m 0` means no cost limit.
+
+## Compatibility notes
+
+go-clsp reproduces clvm_tools_rs's behavior where it is unusual:
+
+- `(quote X)` is recognized anywhere in a list, including its tail.
+- Negative path atoms, and atom size prefixes of four or more bytes in hex
+  input, are read with clvm_tools_rs's byte order, which reads each 4-byte
+  group little-endian.
+- Hex input is read leniently: non-minimal length prefixes are accepted,
+  trailing bytes ignored, and truncated input gives a partial value.
+
+It differs where clvm_tools_rs is nondeterministic or crashes:
+
+- With several failing `defconst`s or functions, clvm_tools_rs reports the
+  error from whichever its HashMap visits first; go-clsp goes in name
+  order.
+- A macro that expands into a call of itself fails with "nested too
+  deeply" instead of overflowing the stack.
+
+## Tests
+
+```console
+$ go test ./...
+```
+
+runs the unit tests and clvm_tools' command fixtures (vendored in
+`internal/cli/testdata`). Two more suites run when pointed at external
+sources:
+
+- `CHIA_BLOCKCHAIN=/path/to/chia-blockchain go test -run ChiaPuzzles .`
+  compiles the checkout's classic puzzles and compares each with its
+  `.clsp.hex`; all 56 at chia-blockchain b98219687 match.
+- `CLVM_TOOLS_RS_RUN=/path/to/clvm_tools_rs/target/release/run go test
+  -run Differential ./internal/cli` compares generated programs with
+  clvm_tools_rs (`DIFF_CASES` and `DIFF_SEED` vary them).
+
 ## License
 
 Apache License 2.0; see [LICENSE](LICENSE). This project is a port of
-Apache-2.0 licensed code by Chia Network Inc.
+Apache-2.0 licensed code by Chia Network Inc. The vendored clvm_tools test
+fixtures keep their own LICENSE file.
