@@ -1,0 +1,3 @@
+(include *standard-cl-22*)
+(import lib.math exposing double)
+(export (X) (double X))

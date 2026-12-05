@@ -1,0 +1,3 @@
+(include *standard-cl-23*)
+(import qualified lib.math as M)
+(export (X) (M.triple X))

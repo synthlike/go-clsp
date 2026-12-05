@@ -1,0 +1,5 @@
+(include *standard-cl-23*)
+(export A)
+(export B)
+(defconst A B)
+(defconst B A)

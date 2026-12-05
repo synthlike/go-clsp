@@ -1,0 +1,2 @@
+(include *standard-cl-23*)
+(export (X) (nope X))

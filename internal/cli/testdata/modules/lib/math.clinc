@@ -1,0 +1,4 @@
+(defconst TEN 10)
+(defun double (X) (* X 2))
+(defun triple (X) (* X 3))
+(defun-inline inc (X) (+ X 1))

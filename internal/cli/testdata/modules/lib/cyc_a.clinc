@@ -1,0 +1,2 @@
+(import lib.cyc_b exposing fb)
+(defun fa (X) (fb X))

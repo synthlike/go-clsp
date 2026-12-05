@@ -1,0 +1,2 @@
+(import lib.cyc_a exposing fa)
+(defun fb (X) (if X (fa (- X 1)) 0))
