@@ -11,15 +11,15 @@ the same compiled programs, results, costs and error text. It covers:
 
 - the reader, assembler and disassembler (`opc`/`opd` text);
 - `mod` with `defun`, `defun-inline` (including argument destructuring),
-  `defmacro`, `defconstant`, `defconst`, `include`, `embed-file` and
-  `compile-file`;
+  `defmacro`, `defconstant`, `defconst`, `include` and `embed-file`;
 - `qq`/`unquote`, `lambda`, `@` captures and the default macros (`list`,
   `if`, `function`, `/`, …);
 - the optimizer, with clvm_tools_rs's passes, order and quirks;
 - operator sets 0–2 (`--operators-version`) and runtime prints;
 - modern Chialisp (`*standard-cl-21*` to `*standard-cl-26*`,
   `*strict-cl-21*`, `*standard-cl-nc25*`), with `let`, `assign`, lambdas,
-  `defmac`, strict mode and the stepping 22 and 23 optimizers;
+  `defmac`, `compile-file`, strict mode and the stepping 22 and 23
+  optimizers;
 - module-style Chialisp: a main export or named exports (functions and
   constants, with their `_hash` companions), `import` of `.clinc`
   libraries and `.clsp` programs (`exposing`, `hiding`, `qualified`,
@@ -31,6 +31,12 @@ the constructs it supports, with examples. The `*bitconst*` dialect is
 not implemented yet.
 
 ## Library
+
+Add go-clsp to a Go 1.27 or later module.
+
+```console
+$ go get github.com/synthlike/go-clsp@v0.2.0
+```
 
 ```go
 import (
@@ -57,6 +63,11 @@ fmt.Println(clsp.Disassemble(a, res.Node, clsp.OperatorsLatestVersion)) // 25
 such as `(include *standard-cl-23*)`, is compiled by the modern compiler.
 Set `Compiler.Optimize` to optimize it as `run -O` does.
 
+For module-style source, set `Compiler.SourceFile` to the input path and put
+`std/prelude.clinc` on the include search path. `Compile` writes the
+module's `.hex` files beside the source and returns a summary of the exports
+and their tree hashes. See the [module examples](docs/chialisp.md#modules).
+
 | Area | API |
 | --- | --- |
 | Compiling | `NewCompiler(searchPaths...)`, `Compile` (source text, classic or modern), `Run` (what the `run` tool does for classic programs, with its cost accounting); `Compiler.SourceFile`, `OperatorsVersion`, `ExtraSymbols`, `Optimize` |
@@ -74,7 +85,7 @@ The `Compiler` is itself a go-clvm `Dialect`: compilation runs as CLVM, with
 `cmd/run`, `cmd/opc` and `cmd/opd` follow the clvm_tools commands:
 
 ```console
-$ go build ./cmd/run ./cmd/opc ./cmd/opd
+$ go build -o . ./cmd/run ./cmd/opc ./cmd/opd
 $ ./run '(mod (X) (defun square (n) (* n n)) (square (+ X 1)))'
 (a (q 2 2 (c 2 (c (+ 5 (q . 1)) ()))) (c (q 18 5 5) 1))
 $ ./run '(a (mod (X) (defun square (n) (* n n)) (square (+ X 1))) (q 4))'
@@ -144,8 +155,8 @@ files with `modules_expected.jsonl` (`-short` leaves out the `-O`
 variants). Two more suites run when pointed at external sources:
 
 - `CHIA_BLOCKCHAIN=/path/to/chia-blockchain go test -run ChiaPuzzles .`
-  compiles the checkout's puzzles and compares each with its `.clsp.hex`;
-  all 56 classic and 9 modern puzzles at chia-blockchain b98219687 match.
+  compiles the checkout's puzzles and compares each with its `.clsp.hex`.
+  The reference chia-blockchain revision is `b98219687`.
 - `CLVM_TOOLS_RS_RUN=/path/to/chialisp/target/release/run go test
   -run Differential ./internal/cli` compares generated classic programs
   with clvm_tools_rs (`DIFF_CASES` and `DIFF_SEED` vary them), and the
