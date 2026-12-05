@@ -46,7 +46,7 @@ type argInputs struct {
 
 func (ai *argInputs) debug() string {
 	if ai.whole != nil {
-		return "Whole(" + ai.whole.ToSexp().String() + ")"
+		return "Whole(" + debugBodyform(ai.whole) + ")"
 	}
 	return "Pair(" + ai.a.debug() + ", " + ai.b.debug() + ")"
 }
@@ -240,7 +240,7 @@ func dequote(l Srcloc, exp *BodyForm) (*SExp, error) {
 	if exp.Kind == BodyQuoted {
 		return exp.Sexp, nil
 	}
-	return nil, errAt(l, fmt.Sprintf("not a quoted result in macro expansion: %s", exp.ToSexp()))
+	return nil, errAt(l, fmt.Sprintf("not a quoted result in macro expansion: %s %s", exp.ToSexp(), debugBodyform(exp)))
 }
 
 func evalSynthesizeArgs(template *SExp, env map[string]*BodyForm) (*BodyForm, error) {
@@ -503,7 +503,7 @@ func (e *bodyEvaluator) invokePrimitive(ctx *compileContext, vis0 visited, call 
 	}
 	prim, ok := e.lookupPrim(loc, call.name)
 	if !ok {
-		return nil, errAt(loc, fmt.Sprintf("Don't yet support this call type %s", call.original.ToSexp()))
+		return nil, errAt(loc, fmt.Sprintf("Don't yet support this call type %s %s", call.original.ToSexp(), debugBodyform(call.original)))
 	}
 	converted := NewNil(loc)
 	for i := len(args) - 1; i >= 0; i-- {
