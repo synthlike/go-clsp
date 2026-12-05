@@ -54,19 +54,46 @@ func compileProgram(ctx *compileContext, opts *Opts, sexp *SExp) (*SExp, error) 
 	return res, err
 }
 
+// compilePreForms compiles a program, or a module, giving the module's
+// summary (as CompilerOutput::to_sexp does).
 func compilePreForms(ctx *compileContext, opts *Opts, preForms []*SExp) (*SExp, error) {
+	res, mod, err := compilePreFormsOutput(ctx, opts, preForms)
+	if mod != nil {
+		return mod.Summary, nil
+	}
+	return res, err
+}
+
+// compilePreFormsOutput is compile_pre_forms: the compiled program, or the
+// module output for a module.
+func compilePreFormsOutput(ctx *compileContext, opts *Opts, preForms []*SExp) (*SExp, *ModuleOutput, error) {
 	isModule, dialect, err := detectChialispModule(StartOf(opts.Filename), preForms)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if isModule {
 		opts = opts.withStdenv(dialect.Strict).withDialect(dialect)
+		cf, exports, err := frontendModule(opts, preForms)
+		if err != nil {
+			return nil, nil, err
+		}
+		opts = moduleCompileOpts(opts)
+		// Constants that are only exported, which nothing depends on, are
+		// computed once for output rather than tabled.
+		standalone := stringSet{}
+		captureStandaloneConstants(standalone, newDepgraph(cf, true), cf.Helpers, exports)
+		mod, err := compileModule(ctx, opts, standalone, cf, exports)
+		if err != nil {
+			return nil, nil, err
+		}
+		return nil, mod, nil
 	}
 	p0, err := frontendCompileForm(opts, preForms)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return compileFromCompileform(ctx, opts, p0)
+	res, err := compileFromCompileform(ctx, opts, p0)
+	return res, nil, err
 }
 
 // doDesugar turns let forms and lambdas into helpers.
@@ -137,6 +164,7 @@ func CompileFile(opts *Opts, content string, symbols map[string]string, classicO
 	defer compileMu.Unlock()
 	gensymCounter = 0
 	var res *SExp
+	var mod *ModuleOutput
 	var err error
 	withIntConversion(opts.Dialect.IntFix, func() {
 		flags := 0
@@ -156,10 +184,14 @@ func CompileFile(opts *Opts, content string, symbols map[string]string, classicO
 		if ctx.symbols == nil {
 			ctx.symbols = map[string]string{}
 		}
-		res, err = compilePreForms(ctx, opts, preForms)
+		res, mod, err = compilePreFormsOutput(ctx, opts, preForms)
 	})
 	if err != nil {
 		return nil, err
+	}
+	if mod != nil {
+		// each export was finished as it was compiled
+		return mod.Summary, nil
 	}
 	if classicOptimize {
 		return runOptimizer(res)

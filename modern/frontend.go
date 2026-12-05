@@ -425,6 +425,12 @@ func matchOpName4(pl []*SExp) *opName4Match {
 
 // compileHelperform parses a definition, returning nil if body is not one.
 func compileHelperform(opts *Opts, body *SExp) ([]*HelperForm, bool, error) {
+	return compileHelperformMM(opts, body, false)
+}
+
+// compileHelperformMM is compile_helperform_mm: in a module (modules),
+// a defmac defines nothing, since the preprocessor has taken it.
+func compileHelperformMM(opts *Opts, body *SExp, modules bool) ([]*HelperForm, bool, error) {
 	l := locationSpan(body.Loc, body)
 	pl, ok := body.ProperList()
 	if !ok {
@@ -443,11 +449,16 @@ func compileHelperform(opts *Opts, body *SExp) ([]*HelperForm, bool, error) {
 	case "defconst":
 		h, err = compileDefconst(opts, l, m.nl, &kwl, m.name, m.args)
 	case "defmacro", "defmac":
+		if string(m.opName) == "defmac" && modules {
+			return nil, true, nil
+		}
 		h, err = compileDefmacro(opts, l, m.nl, &kwl, m.name, m.args, m.body)
 	case "defun", "defun-inline":
 		h, err = compileDefun(opts, l, m.nl, &kwl, string(m.opName) == "defun-inline", m.name, m.args, m.body)
-	case "namespace", "import":
-		return nil, false, errAt(body.Loc, "namespaces and imports are not supported yet")
+	case "namespace":
+		h, err = compileNamespace(opts, body.Loc, m.orig)
+	case "import":
+		h, err = compileNsref(body.Loc, m.orig)
 	default:
 		return nil, false, errAt(m.body.Loc, fmt.Sprintf("unknown keyword in helper %s", body))
 	}

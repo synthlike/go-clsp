@@ -42,7 +42,7 @@ is authoritative.
 | `namespace` | a `namespace` form written in source | parses; `N.f` isn't found |
 | `namespace_noname` | `(namespace)` | Namespace must have a name |
 | `namespace_bad` | a non-definition in a namespace | unknown keyword in helper |
-| `import_cycle` | two libraries that import each other | **not recorded**: `run` overflows its stack |
+| `import_cycle` | two libraries that import each other | **not recorded**: `run` overflows its stack; go-clsp reports an import cycle (`TestModuleImportCycle`) |
 
 The test also compiles one module given as source text on the command
 line. Upstream writes its output to `*command*.hex`.
