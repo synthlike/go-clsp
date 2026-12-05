@@ -155,11 +155,13 @@ const (
 
 // HelperForm is a top-level definition in a mod.
 type HelperForm struct {
-	Kind   HelperKind
-	Const  *DefconstData
-	Macro  *DefmacData
-	Inline bool // HelperDefun
-	Defun  *DefunData
+	Kind      HelperKind
+	Const     *DefconstData
+	Macro     *DefmacData
+	Inline    bool // HelperDefun
+	Defun     *DefunData
+	Namespace *NamespaceData
+	Nsref     *NamespaceRefData
 }
 
 func defunHelper(inline bool, d *DefunData) *HelperForm {
@@ -175,6 +177,10 @@ func (h *HelperForm) Name() []byte {
 		return h.Macro.Name
 	case HelperDefun:
 		return h.Defun.Name
+	case HelperDefnamespace:
+		return h.Namespace.RenderedName
+	case HelperDefnsref:
+		return h.Nsref.RenderedName
 	}
 	return nil
 }
@@ -186,6 +192,10 @@ func (h *HelperForm) NameLoc() Srcloc {
 		return h.Const.NL
 	case HelperDefmacro:
 		return h.Macro.NL
+	case HelperDefnamespace:
+		return h.Namespace.NL
+	case HelperDefnsref:
+		return h.Nsref.NL
 	}
 	return h.Defun.NL
 }
@@ -197,6 +207,10 @@ func (h *HelperForm) Loc() Srcloc {
 		return h.Const.Loc
 	case HelperDefmacro:
 		return h.Macro.Loc
+	case HelperDefnamespace:
+		return h.Namespace.Loc
+	case HelperDefnsref:
+		return h.Nsref.Loc
 	}
 	return h.Defun.Loc
 }
@@ -210,6 +224,7 @@ const (
 	IncludeHex
 	IncludeSExpression
 	IncludeCompiled
+	IncludeModule // an import
 )
 
 // IncludeDesc is an include or embed the program used.
@@ -368,6 +383,10 @@ func (h *HelperForm) ToSexp() *SExp {
 				NewCons(l, m.Args, NewCons(l, m.Program.Exp.ToSexp(), NewNil(l)))))
 		}
 		return NewCons(l, NewAtomString(l, "defmacro"), NewCons(l, NewAtom(m.NL, m.Name), m.Program.ToSexp()))
+	case HelperDefnamespace:
+		return h.Namespace.toSexp()
+	case HelperDefnsref:
+		return h.Nsref.toSexp()
 	}
 	d := h.Defun
 	kw := "defun"

@@ -18,12 +18,15 @@ the same compiled programs, results, costs and error text. It covers:
 - operator sets 0–2 (`--operators-version`) and runtime prints;
 - modern Chialisp (`*standard-cl-21*` to `*standard-cl-26*`,
   `*strict-cl-21*`, `*standard-cl-nc25*`), with `let`, `assign`, lambdas,
-  `defmac`, strict mode and the stepping 22 and 23 optimizers.
+  `defmac`, strict mode and the stepping 22 and 23 optimizers;
+- module-style Chialisp with one main export: `import` of `.clinc`
+  libraries (`exposing`, `hiding`, `qualified`, `as`), the implicit
+  `std.prelude`, the `.hex` output file and the module diagnostics.
 
 [docs/chialisp.md](docs/chialisp.md) describes each Chialisp version and
-the constructs it supports, with examples. Modern modules (`import`,
-namespaces), `compile-file` and the `*bitconst*` dialect are not
-implemented yet.
+the constructs it supports, with examples. Named exports (`(export F)`),
+importing `.clsp` programs, `compile-file` and the `*bitconst*` dialect
+are not implemented yet.
 
 ## Library
 

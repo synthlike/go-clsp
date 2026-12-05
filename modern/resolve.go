@@ -56,9 +56,156 @@ func copySet(s stringSet) stringSet {
 	return r
 }
 
+// foundHelper is a helper reachable in a namespaced program, with the
+// namespace it is in (nil for the root).
+type foundHelper struct {
+	namespace *importLongName
+	helper    *HelperForm
+}
+
+// tourHelpers is tour_helpers: every helper reachable in helpers, entering
+// each namespace where it appears.
+func tourHelpers(helpers []*HelperForm) []foundHelper {
+	var r []foundHelper
+	var walk func(hs []*HelperForm, ns *importLongName)
+	walk = func(hs []*HelperForm, ns *importLongName) {
+		for _, h := range hs {
+			if h.Kind == HelperDefnamespace {
+				walk(h.Namespace.Helpers, &h.Namespace.Longname)
+				continue
+			}
+			r = append(r, foundHelper{namespace: ns, helper: h})
+		}
+	}
+	walk(helpers, nil)
+	return r
+}
+
+// namespaceHelper gives a helper its fully qualified name.
+func namespaceHelper(name importLongName, h *HelperForm) *HelperForm {
+	switch h.Kind {
+	case HelperDefun:
+		d := *h.Defun
+		d.Name = name.bytes()
+		return defunHelper(h.Inline, &d)
+	case HelperDefconstant:
+		d := *h.Const
+		d.Name = name.bytes()
+		return &HelperForm{Kind: HelperDefconstant, Const: &d}
+	case HelperDefmacro:
+		d := *h.Macro
+		d.Name = name.bytes()
+		return &HelperForm{Kind: HelperDefmacro, Macro: &d}
+	}
+	return h
+}
+
+func exposedNameMatches(exposed listedName, origName []byte) bool {
+	if exposed.HasAlias {
+		return string(origName) == string(exposed.Alias)
+	}
+	return string(origName) == string(exposed.Name)
+}
+
+func isMacroName(name importLongName) bool {
+	if len(name.components) == 0 {
+		return false
+	}
+	return bytes.HasPrefix(name.components[len(name.components)-1], []byte("__chia__defmac__"))
+}
+
+// findHelperTarget is find_helper_target: the helper name refers to from
+// namespace parentNs (nil for the root), given the imports there, with
+// its fully qualified name.
+func findHelperTarget(helpers []*HelperForm, parentNs *importLongName, origName []byte, name importLongName) (importLongName, *HelperForm, bool) {
+	parent, child := name.parentAndName()
+	var home []foundHelper
+	for _, f := range tourHelpers(helpers) {
+		if sameNamespace(f.namespace, parentNs) {
+			home = append(home, f)
+		}
+	}
+	for _, h := range home {
+		if (parent == nil || sameNamespace(parent, parentNs)) && string(h.helper.Name()) == string(child) &&
+			h.helper.Kind != HelperDefnsref && h.helper.Kind != HelperDefnamespace {
+			if parentNs != nil {
+				return parentNs.withChild(child), h.helper, true
+			}
+			return parseLongName(child), h.helper, true
+		}
+	}
+	for _, h := range home {
+		if h.helper.Kind != HelperDefnsref {
+			continue
+		}
+		ns := h.helper.Nsref
+		lookIn := func(target importLongName) (importLongName, *HelperForm, bool) {
+			return findHelperTarget(helpers, &ns.Longname, origName, target)
+		}
+		switch ns.Spec.Kind {
+		case importQualified:
+			if t := ns.Spec.Target; t != nil {
+				if parent != nil && t.Name.equal(*parent) {
+					if n, f, ok := lookIn(ns.Longname.withChild(child)); ok {
+						return n, f, true
+					}
+				}
+			} else if parent != nil && parent.equal(ns.Longname) {
+				if n, f, ok := lookIn(ns.Longname.withChild(child)); ok {
+					return n, f, true
+				}
+			}
+		case importExposing:
+			if parent != nil {
+				continue
+			}
+			for _, exposed := range ns.Spec.Names {
+				if !exposedNameMatches(exposed, origName) {
+					continue
+				}
+				var target importLongName
+				if isMacroName(name) {
+					_, c := name.parentAndName()
+					target = ns.Longname.withChild(c)
+				} else {
+					target = ns.Longname.withChild(exposed.Name)
+				}
+				if n, f, ok := lookIn(target); ok {
+					return n, f, true
+				}
+			}
+		case importHiding:
+			if parent != nil {
+				continue
+			}
+			hidden := false
+			for _, hn := range ns.Spec.Names {
+				if string(hn.Name) == string(origName) {
+					hidden = true
+				}
+			}
+			if hidden {
+				continue
+			}
+			if n, f, ok := lookIn(ns.Longname.withChild(child)); ok {
+				return n, f, true
+			}
+		}
+	}
+	return importLongName{}, nil, false
+}
+
+func displayNamespace(parentNs *importLongName) string {
+	if parentNs != nil {
+		return "namespace " + decodeString(parentNs.bytes())
+	}
+	return "the root module"
+}
+
 type resolver struct {
 	opts     *Opts
 	program  *CompileForm
+	parentNs *importLongName
 	resolved map[string]*HelperForm
 }
 
@@ -92,7 +239,7 @@ func (r *resolver) expr(scope stringSet, e *BodyForm) (*BodyForm, error) {
 		}
 		parsed := parseLongName(name)
 		parent, child := parsed.parentAndName()
-		full, target, ok := findHelperTarget(r.program.Helpers, parsed)
+		full, target, ok := findHelperTarget(r.program.Helpers, r.parentNs, name, parsed)
 		if !ok {
 			if string(name) == "com" || string(name) == "@" {
 				return e, nil
@@ -107,7 +254,7 @@ func (r *resolver) expr(scope stringSet, e *BodyForm) (*BodyForm, error) {
 					}
 				}
 			}
-			return nil, errAt(e.Loc(), "could not find helper "+decodeString(name)+" in the root module")
+			return nil, errAt(e.Loc(), "could not find helper "+decodeString(name)+" in "+displayNamespace(r.parentNs))
 		}
 		renamed, err := renameArgsHelperform(target)
 		if err != nil {
@@ -179,8 +326,23 @@ func (r *resolver) expr(scope stringSet, e *BodyForm) (*BodyForm, error) {
 	return &BodyForm{Kind: BodyLambda, Lambda: &d}, nil
 }
 
+// helper is resolve_namespaces_in_helper, for a helper in namespace
+// r.parentNs.
 func (r *resolver) helper(h *HelperForm) (*HelperForm, error) {
 	switch h.Kind {
+	case HelperDefnamespace:
+		inner := *r
+		inner.parentNs = &h.Namespace.Longname
+		d := *h.Namespace
+		d.Helpers = nil
+		for _, nh := range h.Namespace.Helpers {
+			res, err := inner.helper(nh)
+			if err != nil {
+				return nil, err
+			}
+			d.Helpers = append(d.Helpers, res)
+		}
+		return &HelperForm{Kind: HelperDefnamespace, Namespace: &d}, nil
 	case HelperDefun:
 		scope := stringSet{}
 		captureScope(scope, h.Defun.Args)
@@ -226,9 +388,9 @@ func sortedLongNames(m map[string]*HelperForm) []string {
 	return keys
 }
 
-// resolveNamespaces keeps the helpers reachable from the program's
-// expression, failing on names that are not helpers, arguments or
-// operators.
+// resolveNamespaces is resolve_namespaces: it keeps the helpers reachable
+// from the program's expression, under their fully qualified names,
+// failing on names that are not helpers, arguments or operators.
 func resolveNamespaces(opts *Opts, program *CompileForm) (*CompileForm, error) {
 	resolved := map[string]*HelperForm{}
 	r := &resolver{opts: opts, program: program, resolved: map[string]*HelperForm{}}
@@ -245,7 +407,10 @@ func resolveNamespaces(opts *Opts, program *CompileForm) (*CompileForm, error) {
 			if _, ok := resolved[name]; ok {
 				continue
 			}
-			res, err := r.helper(current[name])
+			full := parseLongName([]byte(name))
+			parent, _ := full.parentAndName()
+			hr := &resolver{opts: opts, program: program, parentNs: parent, resolved: r.resolved}
+			res, err := hr.helper(namespaceHelper(full, current[name]))
 			if err != nil {
 				return nil, err
 			}

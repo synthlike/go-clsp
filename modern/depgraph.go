@@ -125,3 +125,14 @@ func (g *functionDependencyGraph) processExpr(helper string, e *BodyForm) {
 		g.processExpr(helper, e.Lambda.Body)
 	}
 }
+
+func (g *functionDependencyGraph) getFullDependedOnBy(set stringSet, name string) {
+	if h, ok := g.helpers[name]; ok {
+		for _, d := range sortedSet(h.isDependedOnBy) {
+			if !set[d] {
+				set[d] = true
+				g.getFullDependedOnBy(set, d)
+			}
+		}
+	}
+}

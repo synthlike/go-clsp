@@ -134,6 +134,10 @@ type preprocessor struct {
 	preludeImport  *SExp
 	prototype      []*HelperForm
 	storedMacros   map[string]*storedMacro
+	// namespaceStack holds the modules being imported, innermost last;
+	// nil stands for the root.
+	namespaceStack  []*importLongName
+	importedModules map[string]bool
 }
 
 func newPreprocessor(opts *Opts) *preprocessor {
@@ -144,6 +148,8 @@ func newPreprocessor(opts *Opts) *preprocessor {
 		strict:         opts.Dialect.Strict,
 		preludeImport:  NewCons(l, NewAtomString(l, "include"), NewCons(l, NewQuotedString(l, "*macros*"), NewNil(l))),
 		storedMacros:   map[string]*storedMacro{},
+
+		importedModules: map[string]bool{},
 	}
 }
 
@@ -288,32 +294,39 @@ func (p *preprocessor) recurseDependencies(includes *[]IncludeDesc, kind *Includ
 	return nil
 }
 
-func (p *preprocessor) addHelper(h *HelperForm) { p.prototype = append(p.prototype, h) }
+// currentModuleName is the module being imported, or nil in the root.
+func (p *preprocessor) currentModuleName() *importLongName {
+	if len(p.namespaceStack) == 0 {
+		return nil
+	}
+	return p.namespaceStack[len(p.namespaceStack)-1]
+}
+
+// addHelper adds a definition to the prototype program the preprocessor
+// compiles macros with, in the namespace of the module being imported.
+func (p *preprocessor) addHelper(h *HelperForm) {
+	if n := p.currentModuleName(); n != nil {
+		for _, existing := range p.prototype {
+			if existing.Kind == HelperDefnamespace && existing.Namespace.Longname.equal(*n) {
+				existing.Namespace.Helpers = append(existing.Namespace.Helpers, h)
+				break
+			}
+		}
+		return
+	}
+	p.prototype = append(p.prototype, h)
+}
 
 func (p *preprocessor) addMacro(h *HelperForm) {
-	_, name := parseLongName(h.Name()).parentAndName()
 	full := parseLongName(h.Name())
-	_ = name
+	if m := p.currentModuleName(); m != nil {
+		full = m.withChild(h.Name())
+	}
 	p.storedMacros[string(full.bytes())] = &storedMacro{waiting: h}
 	p.addHelper(h)
 }
 
 func makeDefmacName(name []byte) []byte { return append([]byte("__chia__defmac__"), name...) }
-
-// findHelperTarget is clvm_tools_rs's find_helper_target for a program
-// without namespaces.
-func findHelperTarget(helpers []*HelperForm, name importLongName) (importLongName, *HelperForm, bool) {
-	parent, child := name.parentAndName()
-	if parent != nil {
-		return importLongName{}, nil, false
-	}
-	for _, h := range helpers {
-		if string(h.Name()) == string(child) {
-			return parseLongName(child), h, true
-		}
-	}
-	return importLongName{}, nil, false
-}
 
 func (p *preprocessor) findMacro(loc Srcloc, name []byte) (*SExp, error) {
 	parent, clean := parseLongName(name).parentAndName()
@@ -324,7 +337,7 @@ func (p *preprocessor) findMacro(loc Srcloc, name []byte) (*SExp, error) {
 	} else {
 		updated = parseLongName(last)
 	}
-	tname, _, ok := findHelperTarget(p.prototype, updated)
+	tname, _, ok := findHelperTarget(p.prototype, p.currentModuleName(), clean, updated)
 	if !ok {
 		return nil, nil
 	}
@@ -337,10 +350,15 @@ func (p *preprocessor) findMacro(loc Srcloc, name []byte) (*SExp, error) {
 		return mac.compiled, nil
 	}
 	arg := NewAtomString(loc, "__chia__arg")
+	helpers := append([]*HelperForm(nil), p.prototype...)
+	if parent := tname.parent(); parent != nil {
+		helpers = append(helpers, namespaceRef(loc, loc, loc, *parent,
+			ModuleImportSpec{Kind: importQualified, Loc: loc, NL: loc, KW: loc, Name: *parent}))
+	}
 	starting := &CompileForm{
 		Loc:     loc,
 		Args:    arg,
-		Helpers: append([]*HelperForm(nil), p.prototype...),
+		Helpers: helpers,
 		Exp:     callForm(loc, []*BodyForm{valueForm(NewAtom(loc, tname.bytes()))}, valueForm(NewAtomString(loc, "__chia__arg"))),
 	}
 	program, err := resolveNamespaces(p.opts, starting)
@@ -610,8 +628,25 @@ func (p *preprocessor) processPPForm(includes *[]IncludeDesc, unexpanded *SExp) 
 			x[i] = e.Atomize()
 		}
 		var err error
-		if len(x) > 0 && x[0].Kind == Atom && (string(x[0].Bytes) == "import" || string(x[0].Bytes) == "namespace") {
-			return nil, errAt(unexpanded.Loc, "namespaces and imports are not supported yet")
+		imp, err := p.parseImport(unexpanded.Loc, x)
+		if err != nil {
+			return nil, err
+		}
+		if imp != nil {
+			if len(p.namespaceStack) == 0 {
+				p.namespaceStack = append(p.namespaceStack, nil)
+			}
+			return p.importModule(body.Loc, imp.KW, imp.NL, includes, imp.Spec, imp.RenderedName)
+		}
+		isNamespace, err := p.parseNamespace(unexpanded.Loc, includes, x)
+		if err != nil {
+			return nil, err
+		}
+		if isNamespace {
+			if err := p.decodeMacro(body); err != nil {
+				return nil, err
+			}
+			return []*SExp{body}, nil
 		}
 		if included, err = p.parseInclude(x); err != nil {
 			return nil, err
@@ -666,4 +701,138 @@ func (p *preprocessor) run(includes *[]IncludeDesc, cmod []*SExp) ([]*SExp, erro
 // preprocess expands includes and macros in a mod's forms.
 func preprocess(opts *Opts, includes *[]IncludeDesc, cmod []*SExp) ([]*SExp, error) {
 	return newPreprocessor(opts).run(includes, cmod)
+}
+
+// parseImport is parse_import: the import a form is, or nil.
+func (p *preprocessor) parseImport(loc Srcloc, form []*SExp) (*NamespaceRefData, error) {
+	if len(form) == 0 || form[0].Kind != Atom || string(form[0].Bytes) != "import" {
+		return nil, nil
+	}
+	h, err := compileNsref(loc, form)
+	if err != nil {
+		return nil, err
+	}
+	return h.Nsref, nil
+}
+
+// parseNamespace is parse_namespace: for a namespace form, it reads the
+// namespace's definitions as a module's, so macros can use them.
+func (p *preprocessor) parseNamespace(loc Srcloc, includes *[]IncludeDesc, form []*SExp) (bool, error) {
+	if len(form) == 0 || form[0].Kind != Atom || string(form[0].Bytes) != "namespace" {
+		return false, nil
+	}
+	h, err := compileNamespace(p.opts, loc, form)
+	if err != nil {
+		return false, err
+	}
+	ns := h.Namespace
+	p.importedModules[string(ns.Longname.bytes())] = true
+	if _, err := p.importNewModuleContent(h.Loc(), includes, ns.Longname, form[2:]); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+var stdPrelude = parseLongName([]byte("std.prelude"))
+
+// preludeRef is the (import std.prelude) every module has.
+func preludeRef(loc Srcloc) *HelperForm {
+	return namespaceRef(loc, loc, loc, stdPrelude, ModuleImportSpec{Kind: importHiding, Loc: loc})
+}
+
+// importModule is import_module: the forms for an import, a namespace
+// holding the module's definitions and a reference to it, or just the
+// reference for a module imported before.
+func (p *preprocessor) importModule(loc, kw, nl Srcloc, includes *[]IncludeDesc, spec ModuleImportSpec, importName []byte) ([]*SExp, error) {
+	rel, parsed := parseLongNameRelative(importName)
+	full := parsed
+	if rel {
+		m := p.currentModuleName()
+		if m == nil {
+			return nil, errAt(loc, "Relative module name requested from a module entry file")
+		}
+		full = m.combine(parsed)
+	}
+	key := string(full.bytes())
+	nsHelper := namespaceRef(loc, kw, nl, full, spec)
+	if p.importedModules[key] {
+		p.addHelper(nsHelper)
+		return []*SExp{nsHelper.ToSexp()}, nil
+	}
+	// clvm_tools_rs recurses until its stack overflows
+	for _, m := range p.namespaceStack {
+		if m != nil && m.equal(full) {
+			return nil, errAt(loc, "import cycle: module "+key+" imports itself")
+		}
+	}
+	var nsHelpers []*HelperForm
+	if p.opts.Stdenv {
+		nsHelpers = []*HelperForm{preludeRef(loc)}
+	}
+	p.prototype = append(p.prototype, &HelperForm{Kind: HelperDefnamespace, Namespace: &NamespaceData{
+		Loc: loc, NL: loc, KW: loc, RenderedName: full.bytes(), Longname: full, Helpers: nsHelpers}})
+	content, err := p.importNewModule(loc, kw, nl, includes, full)
+	if err != nil {
+		return nil, err
+	}
+	container := Enlist(loc, append([]*SExp{NewAtomString(loc, "namespace"), NewAtom(nl, full.bytes())}, content...))
+	p.importedModules[key] = true
+	p.addHelper(nsHelper)
+	return []*SExp{container, nsHelper.ToSexp()}, nil
+}
+
+// importNewModule is import_new_module: it reads NAME.clsp, a program to
+// compile, or else NAME.clinc, a library.
+func (p *preprocessor) importNewModule(loc, kw, nl Srcloc, includes *[]IncludeDesc, name importLongName) ([]*SExp, error) {
+	if _, _, err := p.opts.readNewFile(p.opts.Filename, name.filename(".clsp")); err == nil {
+		return nil, errAt(loc, "importing a program ("+name.filename(".clsp")+") is not supported yet")
+	}
+	fullName, content, err := p.opts.readNewFile(p.opts.Filename, name.filename(".clinc"))
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := ParseSexp(StartOf(fullName), content, 0)
+	if err != nil {
+		return nil, err
+	}
+	res, err := p.importNewModuleContent(loc, includes, name, parsed)
+	if err != nil {
+		return nil, err
+	}
+	*includes = append(*includes, IncludeDesc{KW: kw, NL: nl, Name: []byte(fullName), Kind: IncludeModule})
+	return res, nil
+}
+
+// importNewModuleContent is import_new_module_content: the module's
+// forms, preprocessed in its namespace.
+func (p *preprocessor) importNewModuleContent(loc Srcloc, includes *[]IncludeDesc, name importLongName, parsed []*SExp) ([]*SExp, error) {
+	var out []*SExp
+	if p.opts.Stdenv {
+		out = append(out, preludeRef(loc).ToSexp())
+	}
+	n := name
+	p.namespaceStack = append(p.namespaceStack, &n)
+	defer func() { p.namespaceStack = p.namespaceStack[:len(p.namespaceStack)-1] }()
+	for _, f := range parsed {
+		forms, err := p.processPPForm(includes, f)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, forms...)
+	}
+	return out, nil
+}
+
+// preprocessModule is run_modules: it preprocesses a module's forms, which
+// import std.prelude instead of including *macros*.
+func preprocessModule(opts *Opts, includes *[]IncludeDesc, cmod []*SExp) ([]*SExp, error) {
+	p := newPreprocessor(opts)
+	if len(cmod) > 0 {
+		l := cmod[0].Loc
+		p.preludeImport = NewCons(l, NewAtomString(l, "import"), NewCons(l, NewAtomString(l, "std.prelude"), NewNil(l)))
+	}
+	var res []*SExp
+	var err error
+	withIntConversion(true, func() { res, err = p.run(includes, cmod) })
+	return res, err
 }
