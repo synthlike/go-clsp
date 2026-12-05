@@ -17,7 +17,9 @@ var errHelp = fmt.Errorf("help")
 
 const usage = `usage: run [options] PATH_OR_CODE [ENV]
 
-Compile and run a classic Chialisp program (or plain CLVM with -s 0).
+Compile and run a Chialisp program (or plain CLVM with -s 0). A program
+that includes a modern dialect, such as *standard-cl-23*, prints its
+compiled form.
 
 options:
   -s, --stage N              0 runs plain CLVM; 2 (default) compiles Chialisp
@@ -32,6 +34,7 @@ options:
       --symbol-output-file F write the symbol table of compiled mods to F
       --operators-version N  operator set: 0, 1 or 2 (default 2)
       --fail-on-error        exit with status 1 after printing FAIL
+  -O, --optimize             optimize modern Chialisp
 `
 
 type options struct {
@@ -47,6 +50,7 @@ type options struct {
 	symbolOutput string
 	opVersion    int
 	failOnError  bool
+	optimize     bool
 	positional   []string
 }
 
@@ -124,6 +128,8 @@ func parseArgs(args []string) (*options, error) {
 			}
 		case "--fail-on-error":
 			o.failOnError = true
+		case "-O", "--optimize":
+			o.optimize = true
 		case "--strict":
 			// unknown operators are always errors
 		default:
@@ -204,15 +210,17 @@ func Run(args []string, out io.Writer) int {
 	if err != nil {
 		return fail(inputError(err))
 	}
-	if d := clsp.Dialect(a, program); o.stage != 0 && d != "" {
-		return fail("the " + d + " dialect is not supported, only classic Chialisp")
-	}
-
 	c := clsp.NewCompiler(o.include...)
 	c.OperatorsVersion = o.opVersion
 	c.ExtraSymbols = o.extraSyms
 	if progFile != "" {
 		c.SourceFile = progFile
+	}
+	if d := clsp.Dialect(a, program); o.stage != 0 && d != "" {
+		if !clsp.IsModernDialect(d) {
+			return fail("the " + d + " dialect is not supported")
+		}
+		return runModern(c, o, progText, d, out)
 	}
 	stage := clsp.Stage2
 	if o.stage == 0 {
@@ -260,6 +268,31 @@ func Run(args []string, out io.Writer) int {
 		}
 		output = fmt.Sprintf("FAIL: %s %s", msg, disassemble(a, node, keywords))
 	}
+	writeSymbols(c, o)
+	fmt.Fprintln(out, output)
+	if runErr != nil && o.failOnError {
+		return 1
+	}
+	return 0
+}
+
+// runModern compiles a modern Chialisp program as clvm_tools_rs's run
+// does: it prints the compiled program, or the error, with no newline.
+func runModern(c *clsp.Compiler, o *options, source, dialect string, out io.Writer) int {
+	res, err := c.CompileModern(source, dialect, o.optimize)
+	if err != nil {
+		fmt.Fprint(out, err.Error())
+		if o.failOnError {
+			return 1
+		}
+		return 0
+	}
+	writeSymbols(c, o)
+	fmt.Fprint(out, res.String())
+	return 0
+}
+
+func writeSymbols(c *clsp.Compiler, o *options) {
 	if o.symbolOutput != "" && len(c.Symbols) > 0 {
 		if b, err := json.Marshal(c.Symbols); err == nil {
 			if err := os.WriteFile(o.symbolOutput, b, 0o644); err != nil {
@@ -267,11 +300,6 @@ func Run(args []string, out io.Writer) int {
 			}
 		}
 	}
-	fmt.Fprintln(out, output)
-	if runErr != nil && o.failOnError {
-		return 1
-	}
-	return 0
 }
 
 func disassemble(a *clvm.Allocator, n clvm.NodePtr, keywords int) string {
