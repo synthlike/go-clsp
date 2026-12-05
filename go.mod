@@ -2,7 +2,7 @@ module github.com/synthlike/go-clsp
 
 go 1.27.0
 
-require github.com/synthlike/go-clvm v0.0.0-20261205082004-4d516c5e3d94
+require github.com/synthlike/go-clvm v0.1.0
 
 require (
 	github.com/bits-and-blooms/bitset v1.25.0 // indirect
