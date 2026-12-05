@@ -50,6 +50,7 @@ type PrimaryCodegen struct {
 	finalCode       *compiledCode
 	functionSymbols map[string]string
 	leftEnv         bool
+	modulePhase     *ModulePhase
 }
 
 func copyMap[K comparable, V any](m map[K]V) map[K]V {
@@ -188,8 +189,71 @@ func computeCodeShape(l Srcloc, helpers []*HelperForm) *SExp {
 	return buildTree(l, 0, len(helpers), helpers)
 }
 
-func computeEnvShape(l Srcloc, args *SExp, helpers []*HelperForm) *SExp {
-	return NewCons(l, computeCodeShape(l, helpers), args)
+// computeEnvShape is compute_env_shape: the program's environment, which
+// in a module's phases places the common environment.
+func computeEnvShape(phase *ModulePhase, l Srcloc, args *SExp, helpers []*HelperForm) (*SExp, error) {
+	switch {
+	case phase.is(phaseStandalone):
+		common := collectEnvNames(phase.Env)
+		var extra []*SExp
+		for _, h := range helpers {
+			atom := NewAtom(h.Loc(), h.Name())
+			found := false
+			for _, c := range common {
+				if c.EqualTo(atom) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				extra = append(extra, atom)
+			}
+		}
+		extraTree := makeEnvTree(phase.Env.Loc, extra, 0, len(extra))
+		if phase.EmptyCommonPhase {
+			return NewCons(l, extraTree, args), nil
+		}
+		// The standalone export sees the common phase's environment as
+		// old_env and its own definitions beside it.
+		if phase.Env.Kind == Cons && phase.Env.First.Kind == Cons {
+			el := phase.Env.Loc
+			return NewCons(el, NewCons(el, phase.Env.First.First, extraTree), args), nil
+		}
+		return nil, errAt(l, fmt.Sprintf("standalone phase doesn't have a comprehensible env shape %s", phase.Env))
+	case phase.is(phaseCommon) && phase.HasEnv:
+		return NewCons(l, NewCons(l, computeCodeShape(l, helpers), NewNil(l)), args), nil
+	case phase.is(phaseCommonConstant):
+		return phase.Env, nil
+	}
+	return NewCons(l, computeCodeShape(l, helpers), args), nil
+}
+
+// collectEnvNames is collect_env_names: the atoms in env, right to left.
+func collectEnvNames(env *SExp) []*SExp {
+	var result []*SExp
+	stack := []*SExp{env}
+	for len(stack) > 0 {
+		e := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		switch e.Kind {
+		case Cons:
+			stack = append(stack, e.First, e.Rest)
+		case Atom:
+			result = append(result, e)
+		}
+	}
+	return result
+}
+
+func makeEnvTree(loc Srcloc, env []*SExp, start, end int) *SExp {
+	switch {
+	case start+1 > end:
+		return NewNil(loc)
+	case start+1 == end:
+		return env[start]
+	}
+	mid := (start + end) / 2
+	return NewCons(loc, makeEnvTree(loc, env, start, mid), makeEnvTree(loc, env, mid, end))
 }
 
 var (
@@ -257,16 +321,23 @@ func makeList(loc Srcloc, elements []*SExp) *SExp {
 	return r
 }
 
-func lambdaForDefun(loc Srcloc, lookup *SExp) *SExp {
+func lambdaForDefun(cg *PrimaryCodegen, loc Srcloc, name []byte, lookup *SExp) *SExp {
 	one := NewAtom(loc, []byte{1})
 	two := NewAtom(loc, []byte{2})
 	cons := NewAtom(loc, []byte{4})
+	envExpr := two
+	if p := cg.modulePhase; p.is(phaseStandalone) {
+		// a function of the common environment gets () where path 6 was
+		if _, err := createNameLookupInner(loc, name, p.Env); err == nil {
+			envExpr = primcons(loc, cons, NewNil(loc))
+		}
+	}
 	return makeList(loc, []*SExp{
 		primquote(loc, two),
 		primcons(loc, primquote(loc, one), lookup),
 		makeList(loc, []*SExp{
 			primquote(loc, cons),
-			primcons(loc, primquote(loc, one), two),
+			primcons(loc, primquote(loc, one), envExpr),
 			primquote(loc, one),
 		}),
 	})
@@ -292,7 +363,7 @@ func createNameLookup(cg *PrimaryCodegen, opts *Opts, l Srcloc, name []byte, kin
 	status := isDefunOrConstantInCodegen(cg, name)
 	find := NewInteger(l, earlySteppingTruncateToU64(opts, i))
 	if kind == referenceAsVariable && status == isDefun {
-		return lambdaForDefun(l, find), nil
+		return lambdaForDefun(cg, l, name, find), nil
 	} else if kind == onlyVariableBinding && status != notDefined {
 		return nil, errAt(l, "Taking direct environment reference in main environment isn't allowed for now")
 	}
@@ -702,7 +773,11 @@ func codegenHelper(ctx *compileContext, opts *Opts, cg *PrimaryCodegen, h *Helpe
 	if h.Inline {
 		return cg.addInline(d.Name, &InlineFunction{Name: d.Name, Args: d.Args, Body: d.Body}), nil
 	}
-	updated := opts.withCodeGenerator(cg.copy()).withInDefun(true).withStdenv(false).withFrontendOpt(false).
+	var phase *ModulePhase
+	if cg.modulePhase != nil {
+		phase = &ModulePhase{Kind: phaseCommonConstant, Env: cg.env}
+	}
+	updated := opts.withCodeGenerator(cg.copy()).withInDefun(true).withModulePhase(phase).withStdenv(false).withFrontendOpt(false).
 		withStartEnv(combineDefunEnv(cg.env, d.Args))
 	opt, err := ctx.optimizer.defunBodyOptimization(opts, cg, d)
 	if err != nil {
@@ -739,11 +814,13 @@ func isDefunOrTabledConstant(h *HelperForm) bool {
 	return false
 }
 
-func shouldInlineLet(hint LetFormInlineHint) bool {
-	return hint == HintInline || hint == HintNone
+// shouldInlineLet is should_inline_let: a let is inlined if it asks to
+// be, or by default outside a module's phases.
+func shouldInlineLet(opts *Opts, hint LetFormInlineHint) bool {
+	return hint == HintInline || opts.modulePhase == nil && hint == HintNone
 }
 
-func generateLetDefun(l Srcloc, kwl *Srcloc, name []byte, args *SExp, hint LetFormInlineHint, bindings []*Binding, body *BodyForm) *HelperForm {
+func generateLetDefun(opts *Opts, l Srcloc, kwl *Srcloc, name []byte, args *SExp, hint LetFormInlineHint, bindings []*Binding, body *BodyForm) *HelperForm {
 	newArgs := make([]*SExp, len(bindings))
 	for i, b := range bindings {
 		if b.Pattern.Complex != nil {
@@ -753,7 +830,7 @@ func generateLetDefun(l Srcloc, kwl *Srcloc, name []byte, args *SExp, hint LetFo
 		}
 	}
 	inner := NewCons(l, args, listToCons(l, newArgs))
-	return defunHelper(shouldInlineLet(hint), &DefunData{
+	return defunHelper(shouldInlineLet(opts, hint), &DefunData{
 		Loc: l, NL: l, KW: kwl, Name: name, OrigArgs: inner, Args: inner, Body: body,
 		Synthetic: NoInlinePreference,
 	})
@@ -814,7 +891,7 @@ func hoistAssignForm(d *LetData) (*BodyForm, error) {
 // hoistBodyLetBinding turns let forms and lambdas in body into helper
 // functions and calls of them. outer is the inline context's arguments, or
 // nil.
-func hoistBodyLetBinding(outer, args *SExp, body *BodyForm) ([]*HelperForm, *BodyForm, error) {
+func hoistBodyLetBinding(opts *Opts, outer, args *SExp, body *BodyForm) ([]*HelperForm, *BodyForm, error) {
 	switch body.Kind {
 	case BodyLet:
 		d := body.Let
@@ -832,20 +909,20 @@ func hoistBodyLetBinding(outer, args *SExp, body *BodyForm) ([]*HelperForm, *Bod
 			nd := *d
 			nd.Bindings = []*Binding{d.Bindings[0]}
 			nd.Body = sub
-			return hoistBodyLetBinding(outer, args, letForm(LetParallel, &nd))
+			return hoistBodyLetBinding(opts, outer, args, letForm(LetParallel, &nd))
 		case LetParallel:
 			var out []*HelperForm
 			name := gensym([]byte("letbinding"))
 			revised := make([]*Binding, len(d.Bindings))
 			for i, b := range d.Bindings {
-				hs, nb, err := hoistBodyLetBinding(outer, args, b.Body)
+				hs, nb, err := hoistBodyLetBinding(opts, outer, args, b.Body)
 				if err != nil {
 					return nil, nil, err
 				}
 				out = append(out, hs...)
 				revised[i] = &Binding{Loc: b.Loc, NL: b.NL, Pattern: b.Pattern, Body: nb}
 			}
-			out = append(out, generateLetDefun(d.Loc, nil, name, args, d.InlineHint, revised, d.Body))
+			out = append(out, generateLetDefun(opts, d.Loc, nil, name, args, d.InlineHint, revised, d.Body))
 			var passEnv *BodyForm
 			if outer != nil {
 				passEnv = createLetEnvExpression(outer)
@@ -865,7 +942,7 @@ func hoistBodyLetBinding(outer, args *SExp, body *BodyForm) ([]*HelperForm, *Bod
 			if err != nil {
 				return nil, nil, err
 			}
-			return hoistBodyLetBinding(outer, args, h)
+			return hoistBodyLetBinding(opts, outer, args, h)
 		}
 	case BodyCall:
 		if len(body.Args) == 0 {
@@ -874,7 +951,7 @@ func hoistBodyLetBinding(outer, args *SExp, body *BodyForm) ([]*HelperForm, *Bod
 		var out []*HelperForm
 		list := []*BodyForm{body.Args[0]}
 		for _, a := range body.Args[1:] {
-			hs, na, err := hoistBodyLetBinding(outer, args, a)
+			hs, na, err := hoistBodyLetBinding(opts, outer, args, a)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -883,7 +960,7 @@ func hoistBodyLetBinding(outer, args *SExp, body *BodyForm) ([]*HelperForm, *Bod
 		}
 		var tail *BodyForm
 		if body.Tail != nil {
-			hs, nt, err := hoistBodyLetBinding(outer, args, body.Tail)
+			hs, nt, err := hoistBodyLetBinding(opts, outer, args, body.Tail)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -895,7 +972,7 @@ func hoistBodyLetBinding(outer, args *SExp, body *BodyForm) ([]*HelperForm, *Bod
 		ld := body.Lambda
 		fargs := NewCons(ld.Loc, ld.CaptureArgs, ld.Args)
 		name := gensym([]byte("lambda"))
-		hs, nb, err := hoistBodyLetBinding(fargs, fargs, ld.Body)
+		hs, nb, err := hoistBodyLetBinding(opts, fargs, fargs, ld.Body)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -909,7 +986,7 @@ func hoistBodyLetBinding(outer, args *SExp, body *BodyForm) ([]*HelperForm, *Bod
 	return nil, body, nil
 }
 
-func processHelperLetBindings(helpers []*HelperForm) ([]*HelperForm, error) {
+func processHelperLetBindings(opts *Opts, helpers []*HelperForm) ([]*HelperForm, error) {
 	result := append([]*HelperForm(nil), helpers...)
 	for i := 0; i < len(result); {
 		h := result[i]
@@ -921,7 +998,7 @@ func processHelperLetBindings(helpers []*HelperForm) ([]*HelperForm, error) {
 		if h.Inline {
 			context = h.Defun.Args
 		}
-		hoisted, body, err := hoistBodyLetBinding(context, h.Defun.Args, h.Defun.Body)
+		hoisted, body, err := hoistBodyLetBinding(opts, context, h.Defun.Args, h.Defun.Body)
 		if err != nil {
 			return nil, err
 		}
@@ -939,7 +1016,9 @@ func generateSimpleConstantBody(ctx *compileContext, cg *PrimaryCodegen, opts *O
 	dl := defc.Loc
 	expand := NewCons(dl, NewAtomString(dl, "mod"),
 		NewCons(dl, NewNil(dl), NewCons(dl, primquote(dl, defc.Body.ToSexp()), NewNil(dl))))
-	code, err := compileProgram(ctx.throwaway(), opts.withCodeGenerator(cg.copy()), expand)
+	noPhase := cg.copy()
+	noPhase.modulePhase = nil
+	code, err := compileProgram(ctx.throwaway(), opts.withCodeGenerator(noPhase).withModulePhase(nil), expand)
 	if err != nil {
 		return nil, err
 	}
@@ -947,8 +1026,10 @@ func generateSimpleConstantBody(ctx *compileContext, cg *PrimaryCodegen, opts *O
 	if err != nil {
 		return nil, errAt(dl, "Error evaluating constant: "+err.Error())
 	}
-	if err := failIfPresent(dl, cg.constants, defc.Name); err != nil {
-		return nil, err
+	if !cg.modulePhase.is(phaseCommon) {
+		if err := failIfPresent(dl, cg.constants, defc.Name); err != nil {
+			return nil, err
+		}
 	}
 	if defc.Tabled {
 		return cg.addTabledConstant(defc.Name, res), nil
@@ -957,7 +1038,13 @@ func generateSimpleConstantBody(ctx *compileContext, cg *PrimaryCodegen, opts *O
 }
 
 func generateComplexConstantBody(ctx *compileContext, cg *PrimaryCodegen, opts *Opts, program *CompileForm, h *HelperForm, defc *DefconstData) (*PrimaryCodegen, error) {
-	ev := newBodyEvaluator(opts, program.Helpers)
+	if cg.modulePhase.is(phaseCommon) {
+		phase := &ModulePhase{Kind: phaseCommonConstant, Env: cg.env}
+		c := cg.copy()
+		c.modulePhase = phase
+		return generateModuleConstantBody(ctx, c, opts.withModulePhase(phase), program, h, defc)
+	}
+	ev := newBodyEvaluator(opts.withModulePhase(nil), program.Helpers)
 	r, err := ev.shrinkBodyform(ctx, NewNil(defc.Loc), map[string]*BodyForm{}, defc.Body, false, evalStackLimit)
 	if err != nil {
 		return nil, err
@@ -971,6 +1058,32 @@ func generateComplexConstantBody(ctx *compileContext, cg *PrimaryCodegen, opts *
 	return nil, errAt(defc.Loc, fmt.Sprintf("constant definition didn't reduce to constant value %s, got %s", h.ToSexp(), r.ToSexp()))
 }
 
+// generateModuleConstantBody is generate_module_constant_body: it computes
+// the constant by compiling and running its expression as a program with
+// the module's other helpers.
+func generateModuleConstantBody(ctx *compileContext, cg *PrimaryCodegen, opts *Opts, program *CompileForm, h *HelperForm, defc *DefconstData) (*PrimaryCodegen, error) {
+	cp := *program
+	cp.Helpers = nil
+	for _, other := range program.Helpers {
+		if string(other.Name()) != string(h.Name()) {
+			cp.Helpers = append(cp.Helpers, other)
+		}
+	}
+	cp.Exp = defc.Body
+	code, err := compileFromCompileform(ctx.throwaway(), opts.withCodeGenerator(cg.copy()), &cp)
+	if err != nil {
+		return nil, err
+	}
+	res, err := runSexpLimit(opts.primMap, nil, code, NewNil(defc.Loc), constEvalLimit)
+	if err != nil {
+		return nil, errAt(defc.Loc, "Error evaluating constant: "+err.Error())
+	}
+	if defc.Tabled {
+		return cg.addTabledConstant(defc.Name, res), nil
+	}
+	return cg.addConstant(defc.Name, primquote(defc.Loc, res)), nil
+}
+
 func generateHelperBody(ctx *compileContext, cg *PrimaryCodegen, opts *Opts, program *CompileForm, h *HelperForm) (*PrimaryCodegen, error) {
 	switch h.Kind {
 	case HelperDefconstant:
@@ -980,11 +1093,11 @@ func generateHelperBody(ctx *compileContext, cg *PrimaryCodegen, opts *Opts, pro
 		case ConstComplex:
 			return generateComplexConstantBody(ctx, cg, opts, program, h, h.Const)
 		}
-		return nil, errAt(h.Const.Loc, "module constants are not supported yet")
+		return generateModuleConstantBody(ctx, cg, opts, program, h, h.Const)
 	case HelperDefmacro:
 		m := h.Macro
 		program := NewCons(m.Loc, NewAtomString(m.Loc, "mod"), m.Program.ToSexp())
-		updated := opts.withCodeGenerator(cg.copy()).withInDefun(false).withStdenv(false).withStartEnv(nil).withFrontendOpt(false)
+		updated := opts.withCodeGenerator(cg.copy()).withInDefun(false).withStdenv(false).withStartEnv(nil).withModulePhase(nil).withFrontendOpt(false)
 		code, err := compileProgram(ctx.throwaway(), updated, program)
 		if err != nil {
 			return nil, err
@@ -1005,10 +1118,36 @@ func startCodegen(ctx *compileContext, opts *Opts, program *CompileForm) (*Prima
 	} else {
 		cg = opts.codeGenerator.copy()
 	}
-	for _, h := range program.Helpers {
-		var err error
-		if cg, err = generateHelperBody(ctx, cg, opts, program, h); err != nil {
-			return nil, err
+	if cg.modulePhase == nil {
+		cg = cg.copy()
+		cg.modulePhase = opts.modulePhase
+	}
+	if cg.modulePhase.is(phaseCommon) {
+		// Constants are placeholders until the environment's shape is known.
+		for _, h := range program.Helpers {
+			helper := h
+			if h.Kind == HelperDefconstant {
+				d := *h.Const
+				d.Body = valueForm(NewNil(h.Loc()))
+				d.Kind = ConstSimple
+				helper = &HelperForm{Kind: HelperDefconstant, Const: &d}
+			}
+			oldPhase := cg.modulePhase
+			noPhase := cg.copy()
+			noPhase.modulePhase = nil
+			next, err := generateHelperBody(ctx, noPhase, opts.withModulePhase(nil), program, helper)
+			if err != nil {
+				return nil, err
+			}
+			cg = next.copy()
+			cg.modulePhase = oldPhase
+		}
+	} else {
+		for _, h := range program.Helpers {
+			var err error
+			if cg, err = generateHelperBody(ctx, cg, opts, program, h); err != nil {
+				return nil, err
+			}
 		}
 	}
 	var onlyDefuns []*HelperForm
@@ -1021,7 +1160,20 @@ func startCodegen(ctx *compileContext, opts *Opts, program *CompileForm) (*Prima
 	if opts.StartEnv != nil {
 		cg.env = opts.StartEnv
 	} else {
-		cg.env = computeEnvShape(program.Loc, program.Args, onlyDefuns)
+		env, err := computeEnvShape(cg.modulePhase, program.Loc, program.Args, onlyDefuns)
+		if err != nil {
+			return nil, err
+		}
+		cg.env = env
+	}
+	if cg.modulePhase.is(phaseCommon) {
+		// with the environment's shape known, generate the constants
+		for _, h := range program.Helpers {
+			var err error
+			if cg, err = generateHelperBody(ctx, cg, opts, program, h); err != nil {
+				return nil, err
+			}
+		}
 	}
 	cg.toProcess = append([]*HelperForm(nil), program.Helpers...)
 	cg.originalHelpers = append(append([]*HelperForm(nil), program.Helpers...), cg.originalHelpers...)
@@ -1069,6 +1221,12 @@ func finalizeEnvInner(ctx *compileContext, opts *Opts, c *PrimaryCodegen, env *S
 		if c.parentfns[v] {
 			return NewNil(l), nil
 		}
+		if p := c.modulePhase; p.is(phaseStandalone) {
+			lv := p.LeftEnvValue
+			if r := envDataFromCommonEnv(env.Bytes, p.Env, NewCons(lv.Loc, lv, NewNil(lv.Loc))); r != nil {
+				return r, nil
+			}
+		}
 		return nil, errAt(l, fmt.Sprintf("A defun was referenced in the defun env but not found %s", decodeString(env.Bytes)))
 	case Cons:
 		h, err := finalizeEnvInner(ctx, opts, c, env.First)
@@ -1082,6 +1240,23 @@ func finalizeEnvInner(ctx *compileContext, opts *Opts, c *PrimaryCodegen, env *S
 		return NewCons(env.Loc, h, r), nil
 	}
 	return env, nil
+}
+
+// envDataFromCommonEnv is get_env_data_from_common_env: the value at
+// name's place in the common environment's shape.
+func envDataFromCommonEnv(name []byte, commonEnv, value *SExp) *SExp {
+	if commonEnv.Kind == Cons && value.Kind == Cons {
+		if l := envDataFromCommonEnv(name, commonEnv.First, value.First); l != nil {
+			return l
+		}
+		if r := envDataFromCommonEnv(name, commonEnv.Rest, value.Rest); r != nil {
+			return r
+		}
+	}
+	if commonEnv.Kind == Atom && string(commonEnv.Bytes) == string(name) {
+		return value
+	}
+	return nil
 }
 
 func finalizeEnv(ctx *compileContext, opts *Opts, c *PrimaryCodegen) (*SExp, error) {
@@ -1161,13 +1336,72 @@ func codegen(ctx *compileContext, opts *Opts, cmod *CompileForm) (*SExp, error) 
 		return nil, err
 	}
 	cg = s.cg
-	for _, f := range cg.toProcess {
+	toProcess := cg.toProcess
+	processed := stringSet{}
+	if !opts.InDefun && cg.modulePhase.is(phaseCommon) {
+		// functions first, in case constants need them
+		for _, h := range toProcess {
+			if h.Kind == HelperDefun {
+				processed[string(h.Name())] = true
+				if cg, err = codegenHelper(ctx, opts, cg, h, true); err != nil {
+					return nil, err
+				}
+			}
+		}
+		// a first environment, then the constants in an order in which each
+		// sees what it depends on
+		if cg, err = finalCodegen(ctx, opts, cg); err != nil {
+			return nil, err
+		}
+		finalEnv, err := finalizeEnv(ctx, opts, cg)
+		if err != nil {
+			return nil, err
+		}
+		cg.finalEnv = finalEnv
+		for _, h := range decideConstantGenerationOrder(cmod.Loc, cg.toProcess) {
+			processed[string(h.Name())] = true
+			if cg, err = codegenHelper(ctx, opts, cg, h, true); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, f := range toProcess {
+		if processed[string(f.Name())] {
+			continue
+		}
 		if cg, err = codegenHelper(ctx, opts, cg, f, false); err != nil {
 			return nil, err
 		}
 	}
 	cg = cg.copy()
 	enableNilEnvModeForStepping23OrGreater(opts, cg)
+
+	if p := cg.modulePhase; p.is(phaseCommon) && p.HasEnv {
+		// Regenerate constants and functions until the environment, which
+		// constants may contain, stops changing.
+		prev := NewNil(cg.finalEnv.Loc)
+		this := cg.finalEnv
+		steps := 0
+		for !prev.EqualTo(this) && steps < constantGenerationsAllowed {
+			for _, h := range toProcess {
+				if h.Kind == HelperDefconstant {
+					if cg, err = generateHelperBody(ctx, cg, opts, cmod, h); err != nil {
+						return nil, err
+					}
+				}
+			}
+			for _, h := range toProcess {
+				if cg, err = codegenHelper(ctx, opts, cg, h, true); err != nil {
+					return nil, err
+				}
+			}
+			prev, this = this, cg.finalEnv
+			steps++
+		}
+		if !prev.EqualTo(this) {
+			return nil, errAt(StartOf(opts.Filename), "Constant generation didn't converge in allowed iteration limit")
+		}
+	}
 
 	ctx.setSymbols(cg.functionSymbols)
 	ctx.symbols["source_file"] = opts.Filename
@@ -1186,12 +1420,115 @@ func codegen(ctx *compileContext, opts *Opts, cmod *CompileForm) (*SExp, error) 
 	code := *c.finalCode
 	ctx.symbols["__chia__main_arguments"] = cmod.Args.String()
 	l := code.loc
-	if opts.InDefun {
-		return primapply(l, primquote(l, code.code), NewInt(l, 1)), nil
-	} else if cg.leftEnv {
-		return primapply(l, primquote(l, code.code), primcons(l, primquote(l, finalEnv), NewInt(l, 1))), nil
+	var produced *SExp
+	switch {
+	case opts.InDefun:
+		produced = primapply(l, primquote(l, code.code), NewInt(l, 1))
+	case cg.leftEnv:
+		produced = primapply(l, primquote(l, code.code), primcons(l, primquote(l, finalEnv), NewInt(l, 1)))
+	default:
+		produced = code.code
 	}
-	return code.code, nil
+	if !opts.InDefun && opts.modulePhase.is(phaseCommon) {
+		// the common phase gives (env-shape env code)
+		return NewCons(c.env.Loc, c.env, NewCons(c.finalEnv.Loc, c.finalEnv, NewCons(code.code.Loc, produced, NewNil(code.loc)))), nil
+	}
+	return produced, nil
+}
+
+// constantGenerationsAllowed is how many times the common phase may
+// regenerate a module's constants before giving up.
+const constantGenerationsAllowed = 50
+
+// decideConstantGenerationOrder is decide_constant_generation_order: an
+// order for module constants, with the functions each needs before it.
+func decideConstantGenerationOrder(loc Srcloc, helpers []*HelperForm) []*HelperForm {
+	exp := quotedForm(NewNil(loc))
+	for _, h := range helpers {
+		if h.Kind == HelperDefconstant && h.Const.Kind == ConstModule || h.Kind == HelperDefun && !h.Inline {
+			exp = callForm(loc, []*BodyForm{valueForm(NewInt(loc, 4)), valueForm(NewAtom(loc, h.Name())), exp}, nil)
+		}
+	}
+	ce := &CompileForm{Loc: loc, Args: NewNil(loc), Helpers: helpers, Exp: exp}
+	var constants, functions []*HelperForm
+	constantSet := stringSet{}
+	functionSet := stringSet{}
+	for _, h := range helpers {
+		switch {
+		case h.Kind == HelperDefconstant && h.Const.Kind == ConstModule:
+			constants = append(constants, h)
+			constantSet[string(h.Name())] = true
+		case h.Kind == HelperDefun:
+			functionSet[string(h.Name())] = true
+			if !h.Inline {
+				functions = append(functions, h)
+			}
+		}
+	}
+	g := newDepgraph(ce, true)
+	selected := stringSet{}
+	var result []*HelperForm
+	for len(constantSet) > 0 {
+		// constants whose constant dependencies are all generated
+		var satisfied []*HelperForm
+		for _, c := range constants {
+			if !constantSet[string(c.Name())] {
+				continue
+			}
+			deps := stringSet{}
+			g.getFullDependsOn(deps, string(c.Name()))
+			uncovered := false
+			for d := range deps {
+				if constantSet[d] {
+					uncovered = true
+				}
+			}
+			if !uncovered {
+				satisfied = append(satisfied, c)
+			}
+		}
+		if len(satisfied) > 0 {
+			for _, c := range satisfied {
+				delete(constantSet, string(c.Name()))
+				result = append(result, c)
+			}
+			continue
+		}
+		// Otherwise unblock the constant with the fewest unresolved
+		// constant dependencies, with the functions it needs.
+		var least *HelperForm
+		best := 0
+		for _, c := range constants {
+			if !constantSet[string(c.Name())] {
+				continue
+			}
+			deps := stringSet{}
+			g.getFullDependsOn(deps, string(c.Name()))
+			n := 0
+			for d := range deps {
+				if !functionSet[d] && !selected[d] {
+					n++
+				}
+			}
+			if least == nil || n < best {
+				least, best = c, n
+			}
+		}
+		if least == nil {
+			break
+		}
+		selected[string(least.Name())] = true
+		needed := stringSet{}
+		g.getFullDependsOn(needed, string(least.Name()))
+		delete(constantSet, string(least.Name()))
+		for _, f := range functions {
+			if needed[string(f.Name())] {
+				result = append(result, f)
+			}
+		}
+		result = append(result, least)
+	}
+	return result
 }
 
 // buildSwapTable is clvm_tools_rs's build_swap_table_mut: it maps the tree

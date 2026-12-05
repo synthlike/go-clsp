@@ -387,11 +387,9 @@ The value fix in one example:
 
 go-clsp does not yet support these clvm_tools_rs features:
 
-- **Parts of modules**: a module with one main export, `(export (ARGS)
-  BODY)`, compiles, with `import` of `.clinc` libraries. Named exports,
-  `(export F)`, fail with "named exports are not supported yet", and
-  importing a `.clsp` program fails with "importing a program ... is not
-  supported yet".
+- **Importing programs into modules**: modules compile, with `import` of
+  `.clinc` libraries, but importing a `.clsp` program fails with
+  "importing a program ... is not supported yet".
 - **`compile-file`** inside a program.
 - **`*bitconst*`**, the classic compiler with the new number syntax.
 - **Tracing** (`run -v`, `-t`, `-y`) and the `cldb` debugger.

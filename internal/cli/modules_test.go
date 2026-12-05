@@ -264,6 +264,25 @@ var modulesPassing = map[string]bool{
 	localModules + "/strict21.clsp":                  true,
 	localModules + "/two_mains.clsp":                 true,
 	localModules + "/undefined_fn.clsp":              true,
+	// named exports
+	upstreamModules + "/deinline_module_blowup.clsp":               true,
+	upstreamModules + "/illegal-constant-arrangement-1.clsp":       true,
+	upstreamModules + "/legal-all-tabled.clsp":                     true,
+	upstreamModules + "/modtest2.clsp":                             true,
+	upstreamModules + "/programs/single-constant.clsp":             true,
+	upstreamModules + "/programs/three-outputs-common.clsp":        true,
+	upstreamModules + "/programs/two-outputs.clsp":                 true,
+	upstreamModules + "/tear-off-lambda-from-constant.clsp":        true,
+	upstreamModules + "/test-export-constant-and-function.clsp":    true,
+	upstreamModules + "/test-export-constant.clsp":                 true,
+	upstreamModules + "/test-export-foreign-constant.clsp":         true,
+	upstreamModules + "/test-export-foreign-function.clsp":         true,
+	upstreamModules + "/test_staged_constants.clsp":                true,
+	upstreamModules + "/test_staged_constants_multiple_iters.clsp": true,
+	localModules + "/const_cycle.clsp":                             true,
+	localModules + "/export_const_fn.clsp":                         true,
+	localModules + "/export_dup.clsp":                              true,
+	localModules + "/export_undefined.clsp":                        true,
 }
 
 // moduleCaseName is the case's directory and source file, or "(source)"

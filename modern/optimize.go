@@ -115,6 +115,20 @@ func constantFunResult(opts *Opts, cg *PrimaryCodegen, call *callSpec) *BodyForm
 			valueForm(NewAtomString(loc, "__ARGS__")),
 		}, nil),
 	}
+	if opts.modulePhase != nil {
+		// only what the function depends on; the module's phases handle
+		// constant observation of the rest
+		g := newDepgraph(toCompile, true)
+		dependedOn := stringSet{}
+		g.getFullDependsOn(dependedOn, string(call.name))
+		var hs []*HelperForm
+		for _, h := range cg.originalHelpers {
+			if dependedOn[string(h.Name())] {
+				hs = append(hs, h)
+			}
+		}
+		toCompile.Helpers = hs
+	}
 	optimizer, err := getOptimizer(loc, opts)
 	if err != nil {
 		return nil
