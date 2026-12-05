@@ -11,6 +11,20 @@ func init() {
 	modern.ClassicOptimizeHook = func(a *clvm.Allocator, n clvm.NodePtr) (clvm.NodePtr, error) {
 		return NewCompiler().optimizeSexp(a, n)
 	}
+	modern.ClassicCompileHook = func(searchPaths []string, filename, text string) (*modern.SExp, error) {
+		a := clvm.NewAllocator()
+		c := NewCompiler(searchPaths...)
+		c.SourceFile = filename
+		prog, err := Assemble(a, text)
+		if err != nil {
+			return nil, err
+		}
+		_, r, err := c.Run(a, prog, clvm.Nil, Stage2, 0)
+		if err != nil {
+			return nil, err
+		}
+		return modern.ConvertFromClvm(a, modern.StartOf(filename), r), nil
+	}
 }
 
 // IsModernDialect reports whether dialect (as Dialect returns it) selects

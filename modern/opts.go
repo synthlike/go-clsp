@@ -3,6 +3,7 @@ package modern
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // AcceptedDialect is how a dialect is spoken: its stepping (21 for
@@ -131,12 +132,25 @@ func (o *Opts) readNewFile(incFrom, filename string) (string, []byte, error) {
 		return filename, []byte(d.content), nil
 	}
 	for _, dir := range o.IncludeDirs {
-		p := filepath.Join(dir, filename)
+		p := pathPush(dir, filename)
 		if b, err := os.ReadFile(p); err == nil {
 			return p, b, nil
 		}
 	}
 	return "", nil, errAt(StartOf(incFrom), "could not find "+filename+" to include")
+}
+
+// pathPush joins dir and name as Rust's PathBuf::push does: without
+// cleaning, so "." and "lib/m.clinc" give "./lib/m.clinc", and an absolute
+// name replaces dir.
+func pathPush(dir, name string) string {
+	switch {
+	case filepath.IsAbs(name) || dir == "":
+		return name
+	case strings.HasSuffix(dir, string(filepath.Separator)):
+		return dir + name
+	}
+	return dir + string(filepath.Separator) + name
 }
 
 // standardMacros and advancedMacros are clvm_tools_rs's *macros* for
