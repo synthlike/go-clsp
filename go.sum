@@ -10,8 +10,8 @@ github.com/leanovate/gopter v0.2.11 h1:vRjThO1EKPb/1NsDXuDrzldR28RLkBflWYcU9CvzW
 github.com/leanovate/gopter v0.2.11/go.mod h1:aK3tzZP/C+p1m3SPRE4SYZFGP7jjkuSI4f7Xvpt0S9c=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
-github.com/synthlike/go-clvm v0.0.0-20261205082004-4d516c5e3d94 h1:TyQOW+QpwYAHIjD9bS9dQkQytrn9dO8F2ZIIiA6+C9I=
-github.com/synthlike/go-clvm v0.0.0-20261205082004-4d516c5e3d94/go.mod h1:piJTH0QdV+T+cqOxwjt6l+b0QeL2ILHQov5Ttbu7k7U=
+github.com/synthlike/go-clvm v0.1.0 h1:N6S+jwCq9cTO4Ys06tJdNtAdkALS88jpfNPJVb4Y568=
+github.com/synthlike/go-clvm v0.1.0/go.mod h1:piJTH0QdV+T+cqOxwjt6l+b0QeL2ILHQov5Ttbu7k7U=
 go.yaml.in/yaml/v3 v3.0.5 h1:N6y/pJk8buWs9NY5ERU2HSMfm+IuD/OtfdAnq6kESPw=
 go.yaml.in/yaml/v3 v3.0.5/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
 golang.org/x/crypto v0.57.0 h1:3ZVCjf8Ggz7zneR/EHRVx68Ctf+2pmIMP2UFhh9cC6M=
