@@ -1,6 +1,6 @@
 # go-clsp
 
-A Go implementation of the classic Chialisp compiler, ported from
+A Go implementation of the Chialisp compilers, classic and modern, ported from
 [clvm_tools](https://github.com/Chia-Network/clvm_tools) (Python) and
 [clvm_tools_rs](https://github.com/Chia-Network/clvm_tools_rs) (Rust). It
 compiles Chialisp to CLVM and runs on
@@ -15,10 +15,15 @@ the same compiled programs, results, costs and error text. It covers:
 - `qq`/`unquote`, `lambda`, `@` captures and the default macros (`list`,
   `if`, `function`, `/`, …);
 - the optimizer, with clvm_tools_rs's passes, order and quirks;
-- operator sets 0–2 (`--operators-version`) and runtime prints.
+- operator sets 0–2 (`--operators-version`) and runtime prints;
+- modern Chialisp (`*standard-cl-21*` to `*standard-cl-26*`,
+  `*strict-cl-21*`, `*standard-cl-nc25*`), with `let`, `assign`, lambdas,
+  `defmac`, strict mode and the stepping 22 and 23 optimizers.
 
-Modern Chialisp (`(include *standard-cl-NN*)`, `*strict-cl-21*`) and the
-`*bitconst*` dialect are not implemented; `Dialect` detects them.
+[docs/chialisp.md](docs/chialisp.md) describes each Chialisp version and
+the constructs it supports, with examples. Modern modules (`import`,
+namespaces), `compile-file` and the `*bitconst*` dialect are not
+implemented yet.
 
 ## Library
 
@@ -48,7 +53,8 @@ fmt.Println(clsp.Disassemble(a, res.Node, clsp.OperatorsLatestVersion)) // 25
 | Results | `Compiler.Symbols` (tree hash to name for compiled functions and constants), `TakePrints` (runtime prints) |
 | Text | `Assemble`, `Disassemble` (operator keywords for an operator version), `DisassembleData`, `KeywordToAtom`, `KeywordFromAtom` |
 | Hex | `DecodeHex` (the classic tools' lenient hex reader) |
-| Dialects | `Dialect` returns the dialect a program includes, or "" for classic |
+| Dialects | `Dialect` returns the dialect a program includes, or "" for classic; `IsModernDialect` |
+| Modern | `Compiler.CompileModern(source, dialect, optimize)` returns the compiled program as a `*modern.SExp`; `modern.ToClvm` converts it to a node |
 
 The `Compiler` is itself a go-clvm `Dialect`: compilation runs as CLVM, with
 `com`, `opt` and the other compiler operators added to the Chia operators.
@@ -72,8 +78,16 @@ $ ./opd ff10ff02ffff010180
 (+ 2 (q . 1))
 ```
 
+A program that includes a modern dialect is compiled by the modern
+compiler; `run` prints its CLVM, or the error, as clvm_tools_rs does:
+
+```console
+$ ./run '(mod (X) (include *standard-cl-23*) (defun sq (n) (* n n)) (sq (+ X 1)))'
+(2 (1 2 2 (4 2 (4 (16 5 (1 . 1)) ()))) (4 (1 18 5 5) 1))
+```
+
 `run -s 0` runs plain CLVM, like `brun`. `run` takes `-c`, `-d`, `-x`, `-n`,
-`-i DIR`, `-m`, `-g`, `--quiet`, `--operators-version` and
+`-i DIR`, `-m`, `-g`, `-O`, `--quiet`, `--operators-version` and
 `--fail-on-error`; tracing (`-v`, `-t`, `-y`) is not implemented. Unlike
 clvm_tools_rs, `run` writes a symbol table only with
 `--symbol-output-file FILE`, and `-m 0` means no cost limit.
@@ -96,6 +110,9 @@ It differs where clvm_tools_rs is nondeterministic or crashes:
   order.
 - A macro that expands into a call of itself fails with "nested too
   deeply" instead of overflowing the stack.
+- The modern optimizer chooses which `let` bodies to inline in a fixed
+  order. clvm_tools_rs does the same from stepping 25, but in 23 and 24
+  goes in HashMap order, so its output for a program can vary between runs.
 
 ## Tests
 
@@ -108,11 +125,13 @@ runs the unit tests and clvm_tools' command fixtures (vendored in
 sources:
 
 - `CHIA_BLOCKCHAIN=/path/to/chia-blockchain go test -run ChiaPuzzles .`
-  compiles the checkout's classic puzzles and compares each with its
-  `.clsp.hex`; all 56 at chia-blockchain b98219687 match.
+  compiles the checkout's puzzles and compares each with its `.clsp.hex`;
+  all 56 classic and 9 modern puzzles at chia-blockchain b98219687 match.
 - `CLVM_TOOLS_RS_RUN=/path/to/clvm_tools_rs/target/release/run go test
-  -run Differential ./internal/cli` compares generated programs with
-  clvm_tools_rs (`DIFF_CASES` and `DIFF_SEED` vary them).
+  -run Differential ./internal/cli` compares generated classic programs
+  with clvm_tools_rs (`DIFF_CASES` and `DIFF_SEED` vary them), and
+  compiles `testdata/modern_programs.txt` in every modern dialect, with and
+  without `-O`.
 
 ## License
 
