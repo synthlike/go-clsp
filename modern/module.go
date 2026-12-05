@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	clvm "github.com/synthlike/go-clvm"
@@ -555,10 +556,197 @@ func compileModule(ctx *compileContext, opts *Opts, standalone stringSet, progra
 		return &ModuleOutput{Summary: summary, Includes: resolved.IncludeForms,
 			Components: []ModuleComponent{{Shortname: []byte("program"), Filename: path, Content: output, Hash: hash}}}, nil
 	}
-	for _, e := range exports {
-		if e.Function == nil {
-			return nil, errAt(loc, "got program, wanted fun")
+	return compileNamedExports(ctx, opts, standalone, program, exports)
+}
+
+// sha256treeProgram is SHA256TREE_PROGRAM_CLVM, which computes the tree
+// hash of its argument.
+const sha256treeProgram = "(2 (1 2 (3 (7 5) (1 11 (1 . 2) (2 2 (4 2 (4 9 ()))) (2 2 (4 2 (4 13 ())))) (1 11 (1 . 1) 5)) 1) (4 (1 2 (3 (7 5) (1 11 (1 . 2) (2 2 (4 2 (4 9 ()))) (2 2 (4 2 (4 13 ())))) (1 11 (1 . 1) 5)) 1) 1))"
+
+// formHashExpression is form_hash_expression: the tree hash of inner.
+func formHashExpression(inner *BodyForm) *BodyForm {
+	parsed, err := ParseSexp(StartOf("*sha256tree*"), []byte(sha256treeProgram), 0)
+	if err != nil {
+		panic(err)
+	}
+	l := inner.Loc()
+	return callForm(l, []*BodyForm{
+		valueForm(NewInt(l, 2)),
+		quotedForm(parsed[0]),
+		callForm(l, []*BodyForm{valueForm(NewInt(l, 4)), inner, quotedForm(NewNil(l))}, nil),
+	}, nil)
+}
+
+// addInlineHashForConstant is add_inline_hash_for_constant: NAME_hash, an
+// inline function giving NAME's tree hash.
+func addInlineHashForConstant(program *CompileForm, loc Srcloc, name []byte) {
+	program.Helpers = append(program.Helpers, defunHelper(true, &DefunData{
+		Loc: loc, NL: loc, Name: append(append([]byte(nil), name...), "_hash"...),
+		Args: NewNil(loc), OrigArgs: NewNil(loc),
+		Body:      formHashExpression(valueForm(NewAtom(loc, name))),
+		Synthetic: WantInline,
+	}))
+}
+
+// exportName is the name an export is written under: its alias, if any.
+func (e *exportFunctionDesc) exportName() []byte {
+	if e.AsName != nil {
+		return e.AsName.Value
+	}
+	return e.Name.Value
+}
+
+// exportPair is (c (c "name" value) rest).
+func exportPair(loc Srcloc, name []byte, value *BodyForm, rest *BodyForm) *BodyForm {
+	cons := valueForm(NewInt(loc, 4))
+	return callForm(loc, []*BodyForm{cons, callForm(loc, []*BodyForm{cons, valueForm(NewQuoted(loc, '"', name)), value}, nil), rest}, nil)
+}
+
+// formModuleProgramCommonBody is form_module_program_common_body: the
+// program without its standalone constants, giving the list of the other
+// exports.
+func formModuleProgramCommonBody(standalone stringSet, program CompileForm, exports []*Export) *CompileForm {
+	var helpers []*HelperForm
+	for _, h := range program.Helpers {
+		if !standalone[string(h.Name())] {
+			helpers = append(helpers, h)
 		}
 	}
-	return nil, errAt(loc, "named exports are not supported yet")
+	program.Helpers = helpers
+	loc := program.Loc
+	body := valueForm(NewNil(loc))
+	for _, e := range exports {
+		if f := e.Function; f != nil && !standalone[string(f.Name.Value)] {
+			body = exportPair(loc, f.exportName(), valueForm(NewAtom(loc, f.Name.Value)), body)
+		}
+	}
+	program.Exp = body
+	return &program
+}
+
+// populateExportMap is populate_export_map: it runs code, which gives a
+// list of (name . value), and records each value and its hash.
+func populateExportMap(exportMap map[string]*SExp, opts *Opts, code *SExp) error {
+	result, err := runSexp(opts.primMap, nil, code, NewNil(code.Loc))
+	if err != nil {
+		return toCompileErr(err)
+	}
+	for result.Kind == Cons {
+		if first := result.First; first.Kind == Cons {
+			if name := first.First.Atomize(); name.Kind == Atom {
+				value := first.Rest
+				exportMap[string(name.Bytes)+"_hash"] = NewAtom(value.Loc, Sha256tree(value))
+				exportMap[string(name.Bytes)] = value
+			}
+		}
+		result = result.Rest
+	}
+	return nil
+}
+
+// hexOutputPath is create_hex_output_path: FILE_NAME.hex beside the source
+// file.
+func hexOutputPath(filename, name string) string {
+	dir, file := filepath.Split(filename)
+	if i := strings.LastIndexByte(file, '.'); i > 0 {
+		file = file[:i]
+	}
+	if file == "" {
+		file = "program"
+	}
+	return filepath.Join(dir, file+"_"+name+".hex")
+}
+
+// compileNamedExports is compile_module for (export NAME) forms: a common
+// phase compiles the exports others depend on, with their shared
+// environment, then each export is compiled over that environment.
+func compileNamedExports(ctx *compileContext, opts *Opts, standalone stringSet, program *CompileForm, exports []*Export) (*ModuleOutput, error) {
+	loc := program.Loc
+	prog := *program
+	prog.Helpers = append([]*HelperForm(nil), program.Helpers...)
+	for _, e := range exports {
+		if f := e.Function; f != nil && !standalone[string(f.Name.Value)] {
+			addInlineHashForConstant(&prog, prog.Loc, f.Name.Value)
+		}
+	}
+
+	commonOpts := opts.withModulePhase(&ModulePhase{Kind: phaseCommon, HasEnv: true})
+	commonProgram, err := resolveNamespaces(commonOpts, formModuleProgramCommonBody(standalone, prog, exports))
+	if err != nil {
+		return nil, err
+	}
+	hasFunctions, hasEnv := false, false
+	for _, h := range commonProgram.Helpers {
+		switch {
+		case h.Kind == HelperDefun:
+			hasFunctions, hasEnv = true, true
+		case h.Kind == HelperDefconstant && h.Const.Tabled:
+			hasEnv = true
+		}
+	}
+	if !hasFunctions {
+		commonOpts = opts.withModulePhase(&ModulePhase{Kind: phaseCommon, HasEnv: hasEnv})
+		if commonProgram, err = resolveNamespaces(commonOpts, formModuleProgramCommonBody(standalone, prog, exports)); err != nil {
+			return nil, err
+		}
+	}
+	commonProgram.Helpers = modernizeConstants(commonProgram.Helpers, standalone)
+	commonOutput, err := compileFromCompileform(ctx, commonOpts, commonProgram)
+	if err != nil {
+		return nil, err
+	}
+	triple, ok := commonOutput.ProperList()
+	if !ok || len(triple) != 3 {
+		return nil, errAt(commonProgram.Loc, fmt.Sprintf("Wrong environment shape result from common phase code generation: %s", commonOutput))
+	}
+	envShape, env, code := triple[0], triple[1], triple[2]
+	exportMap := map[string]*SExp{}
+	if err := populateExportMap(exportMap, opts, code); err != nil {
+		return nil, err
+	}
+
+	standaloneOpts := opts.withModulePhase(&ModulePhase{Kind: phaseStandalone, Env: envShape, EmptyCommonPhase: !hasEnv, LeftEnvValue: env})
+	for _, e := range exports {
+		f := e.Function
+		if f == nil {
+			return nil, errAt(loc, "got program, wanted fun")
+		}
+		_, h, found := findHelperTarget(prog.Helpers, nil, f.Name.Value, parseLongName(f.Name.Value))
+		if !found {
+			return nil, errAt(prog.Loc, fmt.Sprintf("export helper %s not present while generating standalone constant code", decodeString(f.Name.Value)))
+		}
+		hl := h.Loc()
+		second := prog
+		second.Exp = exportPair(hl, f.exportName(), valueForm(NewAtom(hl, f.Name.Value)), valueForm(NewNil(hl)))
+		resolved, err := resolveNamespaces(standaloneOpts, &second)
+		if err != nil {
+			return nil, err
+		}
+		resolved.Helpers = modernizeConstants(resolved.Helpers, standalone)
+		compiled, err := compileFromCompileform(ctx, standaloneOpts, resolved)
+		if err != nil {
+			return nil, err
+		}
+		if err := populateExportMap(exportMap, opts, compiled); err != nil {
+			return nil, err
+		}
+	}
+
+	names := make([]string, 0, len(exportMap))
+	for n := range exportMap {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	out := &ModuleOutput{Summary: NewNil(loc), Includes: prog.IncludeForms}
+	for _, n := range names {
+		value := exportMap[n]
+		path := hexOutputPath(opts.Filename, decodeString([]byte(n)))
+		m := ModuleComponent{Shortname: []byte(n), Filename: path, Content: value, Hash: Sha256tree(value)}
+		out.Summary = NewCons(loc, NewCons(loc, NewAtom(loc, m.Shortname), NewQuoted(loc, 'x', m.Hash)), out.Summary)
+		if err := writeHexFile(opts, path, value); err != nil {
+			return nil, err
+		}
+		out.Components = append(out.Components, m)
+	}
+	return out, nil
 }

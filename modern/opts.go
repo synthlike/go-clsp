@@ -56,7 +56,38 @@ type Opts struct {
 
 	codeGenerator *PrimaryCodegen
 	primMap       map[string]*SExp
+	modulePhase   *ModulePhase
 }
+
+type modulePhaseKind uint8
+
+const (
+	// phaseCommon compiles the exports other parts of a module depend on
+	// together, with their shared environment.
+	phaseCommon modulePhaseKind = iota
+	// phaseCommonConstant computes a constant in the common environment.
+	phaseCommonConstant
+	// phaseStandalone compiles an export nothing else depends on, over the
+	// common environment.
+	phaseStandalone
+)
+
+// ModulePhase is clvm_tools_rs's ModulePhase: which stage of compiling a
+// module with named exports a compilation is.
+type ModulePhase struct {
+	Kind modulePhaseKind
+	// HasEnv is CommonPhase's flag: whether the common phase has functions
+	// or tabled constants, and so an environment.
+	HasEnv bool
+	// Env is the common environment for phaseCommonConstant, or its shape
+	// for phaseStandalone.
+	Env *SExp
+	// for phaseStandalone
+	EmptyCommonPhase bool
+	LeftEnvValue     *SExp
+}
+
+func (p *ModulePhase) is(k modulePhaseKind) bool { return p != nil && p.Kind == k }
 
 // NewOpts are clvm_tools_rs's DefaultCompilerOpts for a file name.
 func NewOpts(filename string) *Opts {
@@ -85,6 +116,7 @@ func (o *Opts) withCodeGenerator(g *PrimaryCodegen) *Opts {
 	return c
 }
 func (o *Opts) withPrimMap(m map[string]*SExp) *Opts { c := o.clone(); c.primMap = m; return c }
+func (o *Opts) withModulePhase(p *ModulePhase) *Opts { c := o.clone(); c.modulePhase = p; return c }
 
 // readNewFile finds an included file: the built-in *macros* and dialect
 // preludes, or a file in the include directories.

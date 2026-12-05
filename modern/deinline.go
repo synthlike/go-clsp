@@ -66,6 +66,11 @@ func deinlineOpt(ctx *compileContext, opts *Opts, cf *CompileForm) (*CompileForm
 	if len(cf.Helpers) == 0 {
 		return cf, nil
 	}
+	// In a module's phases the search can't change the program, since
+	// synthetic helpers stay non-inline there.
+	if opts.modulePhase != nil {
+		return cf, nil
+	}
 	g := newDepgraph(cf, false)
 	compileform := *cf
 	compileform.Helpers = append([]*HelperForm(nil), cf.Helpers...)

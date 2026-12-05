@@ -19,14 +19,15 @@ the same compiled programs, results, costs and error text. It covers:
 - modern Chialisp (`*standard-cl-21*` to `*standard-cl-26*`,
   `*strict-cl-21*`, `*standard-cl-nc25*`), with `let`, `assign`, lambdas,
   `defmac`, strict mode and the stepping 22 and 23 optimizers;
-- module-style Chialisp with one main export: `import` of `.clinc`
+- module-style Chialisp: a main export or named exports (functions and
+  constants, with their `_hash` companions), `import` of `.clinc`
   libraries (`exposing`, `hiding`, `qualified`, `as`), the implicit
-  `std.prelude`, the `.hex` output file and the module diagnostics.
+  `std.prelude`, the `.hex` output files and the module diagnostics.
 
 [docs/chialisp.md](docs/chialisp.md) describes each Chialisp version and
-the constructs it supports, with examples. Named exports (`(export F)`),
-importing `.clsp` programs, `compile-file` and the `*bitconst*` dialect
-are not implemented yet.
+the constructs it supports, with examples. Importing `.clsp` programs
+into a module, `compile-file` and the `*bitconst*` dialect are not
+implemented yet.
 
 ## Library
 

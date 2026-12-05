@@ -97,13 +97,13 @@ func compilePreFormsOutput(ctx *compileContext, opts *Opts, preForms []*SExp) (*
 }
 
 // doDesugar turns let forms and lambdas into helpers.
-func doDesugar(program *CompileForm) (*CompileForm, error) {
-	newHelpers, expr, err := hoistBodyLetBinding(nil, program.Args, program.Exp)
+func doDesugar(opts *Opts, program *CompileForm) (*CompileForm, error) {
+	newHelpers, expr, err := hoistBodyLetBinding(opts, nil, program.Args, program.Exp)
 	if err != nil {
 		return nil, err
 	}
 	combined := append(append([]*HelperForm(nil), program.Helpers...), newHelpers...)
-	combined, err = processHelperLetBindings(combined)
+	combined, err = processHelperLetBindings(opts, combined)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +118,7 @@ func compileFromCompileform(ctx *compileContext, opts *Opts, p0 *CompileForm) (*
 	if err != nil {
 		return nil, err
 	}
-	p2, err := doDesugar(p1)
+	p2, err := doDesugar(opts, p1)
 	if err != nil {
 		return nil, err
 	}
