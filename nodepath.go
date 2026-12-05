@@ -24,13 +24,33 @@ var (
 	rightPath = nodePath{big.NewInt(3)}
 )
 
-// newNodePath makes a path from an index; a negative index is replaced by
-// its two's complement bytes read as unsigned, as clvm_tools does.
+// newNodePath makes a path from an index. As in clvm_tools_rs, a negative
+// index is replaced by its two's complement bytes read back as unsigned
+// with classicUnsigned.
 func newNodePath(index *big.Int) nodePath {
 	if index.Sign() < 0 {
-		return nodePath{new(big.Int).SetBytes(clvm.NumberToBytes(index))}
+		return nodePath{classicUnsigned(clvm.NumberToBytes(index))}
 	}
 	return nodePath{index}
+}
+
+// classicUnsigned reads b as an unsigned number the way clvm_tools_rs's
+// bigint_from_bytes and int_from_bytes do: the leading len(b)%4 bytes
+// big-endian, then each 4-byte group little-endian (the groups themselves
+// in big-endian order). So 80000000 reads as 128, not 2^31.
+func classicUnsigned(b []byte) *big.Int {
+	r := new(big.Int)
+	remain := len(b) % 4
+	for _, x := range b[:remain] {
+		r.Lsh(r, 8)
+		r.Or(r, big.NewInt(int64(x)))
+	}
+	for i := remain; i < len(b); i += 4 {
+		group := uint32(b[i]) | uint32(b[i+1])<<8 | uint32(b[i+2])<<16 | uint32(b[i+3])<<24
+		r.Lsh(r, 32)
+		r.Or(r, new(big.Int).SetUint64(uint64(group)))
+	}
+	return r
 }
 
 // composePaths returns the path that follows p0 and then p1.
