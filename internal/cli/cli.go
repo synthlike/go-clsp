@@ -2,6 +2,8 @@
 package cli
 
 import (
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -85,4 +87,32 @@ func Message(err error) string {
 		return e.Msg
 	}
 	return err.Error()
+}
+
+// Opc is the opc command: it assembles CLVM text into hex.
+func Opc(args []string, stdout, stderr io.Writer) int {
+	return Main("opc", "Assemble CLVM text into hex serialized CLVM.", args, stdout, stderr,
+		func(a *clvm.Allocator, text string, _ int) (clvm.NodePtr, string, error) {
+			n, err := clsp.Assemble(a, text)
+			if err != nil {
+				return clvm.Nil, Message(err), nil
+			}
+			b, err := clvm.NodeToBytes(a, n)
+			if err != nil {
+				return clvm.Nil, Message(err), nil
+			}
+			return n, hex.EncodeToString(b), nil
+		})
+}
+
+// Opd is the opd command: it disassembles hex into CLVM text.
+func Opd(args []string, stdout, stderr io.Writer) int {
+	return Main("opd", "Disassemble hex serialized CLVM into text.", args, stdout, stderr,
+		func(a *clvm.Allocator, text string, opVersion int) (clvm.NodePtr, string, error) {
+			n, err := clsp.DecodeHex(a, text)
+			if err != nil {
+				return clvm.Nil, "", errors.New(Message(err))
+			}
+			return n, clsp.Disassemble(a, n, opVersion), nil
+		})
 }
