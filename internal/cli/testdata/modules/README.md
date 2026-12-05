@@ -39,6 +39,7 @@ is authoritative.
 | `no_export` | no export | a module should have at least one export |
 | `import_empty` | `(import)` | import must import a module |
 | `import_modern_program` | importing a `*standard-cl-23*` `mod` program | compiles: `M.program` is its CLVM |
+| `compile_file` | `compile-file` in a module | compiles |
 | `import_bad_lib` | a library with a non-definition | `./lib/bad.clinc(2):1`: Namespaces must contain only definitions |
 | `const_cycle` | constants defined in terms of each other | didn't reduce to a constant value |
 | `defmacro_in_module` | `defmacro` | classic macros are deprecated in modules |

@@ -1,0 +1,4 @@
+(include *standard-cl-23*)
+(compile-file P lib/modern_prog.clsp)
+(defconst Q (a P (list 3)))
+(export (X) (+ X Q))

@@ -11,7 +11,8 @@ the same compiled programs, results, costs and error text. It covers:
 
 - the reader, assembler and disassembler (`opc`/`opd` text);
 - `mod` with `defun`, `defun-inline` (including argument destructuring),
-  `defmacro`, `defconstant`, `defconst`, `include` and `embed-file`;
+  `defmacro`, `defconstant`, `defconst`, `include`, `embed-file` and
+  `compile-file`;
 - `qq`/`unquote`, `lambda`, `@` captures and the default macros (`list`,
   `if`, `function`, `/`, …);
 - the optimizer, with clvm_tools_rs's passes, order and quirks;
@@ -26,8 +27,8 @@ the same compiled programs, results, costs and error text. It covers:
   module diagnostics.
 
 [docs/chialisp.md](docs/chialisp.md) describes each Chialisp version and
-the constructs it supports, with examples. `compile-file` and the
-`*bitconst*` dialect are not implemented yet.
+the constructs it supports, with examples. The `*bitconst*` dialect is
+not implemented yet.
 
 ## Library
 
@@ -119,6 +120,9 @@ It differs where clvm_tools_rs is nondeterministic or crashes:
   order.
 - A macro that expands into a call of itself fails with "nested too
   deeply" instead of overflowing the stack.
+- When `compile-file` or a module's import fails to compile a classic
+  program, the error shows a node as `NodePtr(Pair, N)`. `N` is the node's
+  place in the allocator, which differs from clvm_tools_rs's.
 - The modern optimizer chooses which `let` bodies to inline in a fixed
   order. clvm_tools_rs does the same from stepping 25, but in 23 and 24
   goes in HashMap order, so its output for a program can vary between runs.
@@ -131,7 +135,7 @@ $ go test ./...
 
 runs the unit tests, clvm_tools' command fixtures (vendored in
 `internal/cli/testdata`), and the modern compiler on
-`internal/cli/testdata/modern_programs.txt`: 91 programs in every modern
+`internal/cli/testdata/modern_programs.txt`: 102 programs in every modern
 dialect, with and without `-O`, compared with clvm_tools_rs's output in
 `modern_expected.jsonl` (`-short` checks a fifth of them). It also
 compiles the module cases in `internal/cli/testdata/chialisp/module` and

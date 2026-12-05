@@ -245,7 +245,9 @@ func (p *preprocessor) processEmbed(loc Srcloc, fname string, kind IncludeProces
 			return nil, errAt(rf.Loc, "failed to convert compiled clvm to expression: "+rf.Msg)
 		}
 	case IncludeCompiled:
-		return nil, errAt(loc, "compile-file is not supported yet")
+		if s, err = p.compileClvmText(fullName, decodeString(content)); err != nil {
+			return nil, subcompileErr(loc, err)
+		}
 	default:
 		parsed, err := ParseSexp(StartOf(fullName), content, 0)
 		if err != nil {
@@ -805,8 +807,65 @@ func (p *preprocessor) importNewModule(loc, kw, nl Srcloc, includes *[]IncludeDe
 }
 
 // ClassicCompileHook compiles classic Chialisp text read from filename,
-// searching searchPaths for its includes. The root package sets it.
+// searching searchPaths for its includes. The root package sets it; its
+// errors are a *ClassicCompileError.
 var ClassicCompileHook func(searchPaths []string, filename, text string) (*SExp, error)
+
+// ClassicCompileError is a failure of the classic compiler, as
+// clvm_tools_rs's CompileError::Classic holds it: the node it names, by
+// its type (Pair, Bytes or SmallAtom) and index, and the message.
+type ClassicCompileError struct {
+	NodeType string
+	Index    uint32
+	Msg      string
+}
+
+func (e *ClassicCompileError) Error() string { return e.Msg }
+
+// compileClvmText is compile_clvm_text_maybe_opt: it compiles text, read
+// from filename, as the dialect it includes asks, with the optimization
+// the program including it has. A modern program is compiled with that
+// program's options, so its locations name that program's file. A
+// module gives its summary.
+func (p *preprocessor) compileClvmText(filename, text string) (*SExp, error) {
+	optimize := p.subcompileOpts.Optimize
+	var dialect AcceptedDialect
+	if forms, err := ParseSexp(StartOf(filename), []byte(text), 0); err == nil && len(forms) > 0 {
+		dialect = detectModern(forms[0])
+	}
+	if dialect.Stepping == 0 {
+		if ClassicCompileHook == nil {
+			return nil, &ClassicCompileError{NodeType: "SmallAtom", Msg: "no classic compiler"}
+		}
+		return ClassicCompileHook(p.subcompileOpts.IncludeDirs, filename, text)
+	}
+	opts := OptsForDialect(p.subcompileOpts, dialect, optimize)
+	res, mod, err := compileFileMaybeOpt(opts, text, map[string]string{}, optimize)
+	if err != nil {
+		return nil, err
+	}
+	if mod != nil {
+		return mod.Summary, nil
+	}
+	return res, nil
+}
+
+// subcompileErr is how clvm_tools_rs reports a failed compile-file or
+// program import: "Subcompile failed: " and the CompileError as Rust's
+// Debug shows it.
+func subcompileErr(loc Srcloc, err error) error {
+	var text string
+	if c, ok := err.(*ClassicCompileError); ok {
+		text = fmt.Sprintf("Classic(NodePtr(%s, %d), %s)", c.NodeType, c.Index, rustDebugString(c.Msg))
+	} else {
+		ce, ok := toCompileErr(err).(*CompileErr)
+		if !ok {
+			return err
+		}
+		text = fmt.Sprintf("Modern(%s, %s)", debugSrcloc(ce.Loc), rustDebugString(ce.Msg))
+	}
+	return errAt(loc, "Subcompile failed: "+text)
+}
 
 // detectModern is detect_modern: the dialect the first (include NAME) form
 // of a known dialect selects, searching depth first; stepping 0 for
@@ -861,12 +920,9 @@ func (p *preprocessor) importProgram(includes *[]IncludeDesc, filename string, c
 		}
 		dialect = detectModern(preForms[0])
 		if dialect.Stepping == 0 {
-			if ClassicCompileHook == nil {
-				return nil, errAt(srcloc, "Subcompile failed: no classic compiler")
-			}
-			compiled, err := ClassicCompileHook(p.subcompileOpts.IncludeDirs, filename, string(content))
+			compiled, err := p.compileClvmText(filename, string(content))
 			if err != nil {
-				return nil, errAt(srcloc, "Subcompile failed: "+err.Error())
+				return nil, subcompileErr(srcloc, err)
 			}
 			return programConstants(compiled), nil
 		}

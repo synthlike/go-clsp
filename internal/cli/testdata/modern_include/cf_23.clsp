@@ -1,0 +1,1 @@
+(mod (A) (include *standard-cl-23*) (defun sq (N) (* N N)) (sq (+ A 1)))
