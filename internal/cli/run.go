@@ -204,8 +204,8 @@ func Run(args []string, out io.Writer) int {
 	if err != nil {
 		return fail(inputError(err))
 	}
-	if o.stage != 0 && clsp.IsModernDialect(a, program) {
-		return fail("modern Chialisp (*standard-cl-NN*) is not supported")
+	if d := clsp.Dialect(a, program); o.stage != 0 && d != "" {
+		return fail("the " + d + " dialect is not supported, only classic Chialisp")
 	}
 
 	c := clsp.NewCompiler(o.include...)

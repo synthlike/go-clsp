@@ -1,8 +1,6 @@
 package clsp
 
 import (
-	"bytes"
-
 	clvm "github.com/synthlike/go-clvm"
 )
 
@@ -86,24 +84,33 @@ func (c *Compiler) Compile(a *clvm.Allocator, source string) (clvm.NodePtr, erro
 	return r, err
 }
 
-// IsModernDialect reports whether a program asks for the modern compiler
-// with an (include *standard-cl-NN*) form anywhere in it, which this
-// package does not implement.
-func IsModernDialect(a *clvm.Allocator, program clvm.NodePtr) bool {
+// knownDialects are the (include NAME) forms with which clvm_tools_rs
+// selects another dialect: the modern compiler, or classic with extra
+// numeric constants (*bitconst*). This package implements none of them.
+var knownDialects = map[string]bool{
+	"*standard-cl-21*": true, "*standard-cl-22*": true, "*standard-cl-23*": true,
+	"*standard-cl-23.1*": true, "*standard-cl-24*": true, "*standard-cl-25*": true,
+	"*standard-cl-nc25*": true, "*standard-cl-26*": true, "*strict-cl-21*": true,
+	"*bitconst*": true,
+}
+
+// Dialect returns the dialect a program asks for with an (include NAME)
+// form anywhere in it, such as *standard-cl-23*, or "" for classic
+// Chialisp. Only classic Chialisp is implemented.
+func Dialect(a *clvm.Allocator, program clvm.NodePtr) string {
 	items, ok := properList(a, program)
 	if !ok {
-		return false
+		return ""
 	}
 	if len(items) == 2 && atomIsString(a, items[0], "include") && !isPair(a, items[1]) {
-		name := a.Atom(items[1])
-		if bytes.HasPrefix(name, []byte("*standard-cl-")) && bytes.HasSuffix(name, []byte("*")) {
-			return true
+		if name := string(a.Atom(items[1])); knownDialects[name] {
+			return name
 		}
 	}
 	for _, item := range items {
-		if IsModernDialect(a, item) {
-			return true
+		if d := Dialect(a, item); d != "" {
+			return d
 		}
 	}
-	return false
+	return ""
 }
