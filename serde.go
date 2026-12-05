@@ -77,16 +77,17 @@ func nodeFromBytesLenient(a *clvm.Allocator, b []byte) (clvm.NodePtr, error) {
 				bitCount++
 				c ^= mask
 			}
-			size := uint64(c)
+			sizeBlob := []byte{c}
 			if bitCount > 1 {
 				sb, ok := read(uint64(bitCount - 1))
 				if !ok {
 					continue
 				}
-				for _, x := range sb {
-					size = size<<8 | uint64(x)
-				}
+				sizeBlob = append(sizeBlob, sb...)
 			}
+			// read with clvm_tools_rs's byte order quirk, which only
+			// matters for prefixes of four or more bytes
+			size := classicUnsigned(sizeBlob).Uint64()
 			if size >= 0x400000000 {
 				continue // blob too large
 			}
