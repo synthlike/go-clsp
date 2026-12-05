@@ -18,9 +18,14 @@ import (
 // run prints for each: TestModernExpected checks this package against it,
 // and TestDifferentialModern checks clvm_tools_rs itself and can rewrite
 // the file. The programs run in testdata/modern_include, which holds the
-// files they include and embed.
+// files they include and embed. testdata/UPSTREAM.md names the pinned
+// upstream version and how to build it.
 
 const (
+	// pinnedUpstreamVersion is what the pinned chialisp run prints for
+	// --version
+	pinnedUpstreamVersion = "0.7.0"
+
 	modernPrograms = "testdata/modern_programs.txt"
 	modernExpected = "testdata/modern_expected.jsonl"
 	modernInclude  = "testdata/modern_include"
@@ -116,6 +121,18 @@ func TestDifferentialModern(t *testing.T) {
 	if bin == "" {
 		t.Skip("set CLVM_TOOLS_RS_RUN to clvm_tools_rs's run binary")
 	}
+	update := os.Getenv("UPDATE_EXPECTED") == "1"
+	v, err := exec.Command(bin, "--version").Output()
+	version := strings.TrimSpace(string(v))
+	switch {
+	case err != nil && update:
+		t.Fatalf("%s --version: %v", bin, err)
+	case version != pinnedUpstreamVersion && update:
+		t.Fatalf("%s is version %q; modern_expected.jsonl records version %s (see testdata/UPSTREAM.md)",
+			bin, version, pinnedUpstreamVersion)
+	case version != pinnedUpstreamVersion:
+		t.Logf("%s is version %q, not the pinned %s", bin, version, pinnedUpstreamVersion)
+	}
 	cases := modernCases(t)
 	expectedPath, err := filepath.Abs(modernExpected)
 	if err != nil {
@@ -144,7 +161,7 @@ func TestDifferentialModern(t *testing.T) {
 		}
 	}
 	t.Logf("%d compilations", len(cases))
-	if os.Getenv("UPDATE_EXPECTED") == "1" {
+	if update {
 		if err := os.WriteFile(expectedPath, expected.Bytes(), 0o644); err != nil {
 			t.Fatal(err)
 		}
