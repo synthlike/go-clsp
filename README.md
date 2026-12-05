@@ -140,7 +140,12 @@ sources:
   with clvm_tools_rs (`DIFF_CASES` and `DIFF_SEED` vary them), and the
   modern programs with clvm_tools_rs and go-clsp. With `UPDATE_EXPECTED=1`
   it rewrites `modern_expected.jsonl`, which is needed after adding a
-  program.
+  program. It also compiles the module cases
+  (`internal/cli/testdata/chialisp/module` and `internal/cli/testdata/modules`)
+  and checks them against `modules_expected.jsonl`, the output and the hex
+  files clvm_tools_rs wrote. Comparing go-clsp with that file
+  (`CLSP_MODULES=1 go test -run ModulesExpected ./internal/cli`) waits for
+  module support.
 
 The recorded upstream outputs come from chialisp 0.7.0 (clvm_tools_rs's
 new name), commit `b23b142a`. The differential test rewrites

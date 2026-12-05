@@ -1,0 +1,4 @@
+(include *standard-cl-23*)
+(defun F (X) (+ X 1))
+(export F)
+(export (X) (F X))
