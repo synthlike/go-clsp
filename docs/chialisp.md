@@ -325,6 +325,7 @@ The built-ins a `defmac` body can use are `string?`, `number?`,
 | `(embed-file NAME bin FILE)` | C, M | `NAME` is a constant holding the file's bytes. |
 | `(embed-file NAME hex FILE)` | C, M | `NAME` is the CLVM program the hex file serializes. |
 | `(embed-file NAME sexp FILE)` | C, M | `NAME` is the s-expression the file contains. |
+| `(compile-file NAME FILE)` | M | `NAME` is a constant holding `FILE` compiled: a classic or modern program, compiled as the dialect it includes asks, and optimized if this program is. A module gives its summary. |
 
 Files are found in the directories given with `-i` (or `searchPaths` in
 the library). Modern programs do not search the current directory unless
@@ -343,6 +344,23 @@ it is given.
 ```
 (2 (1 16 (1 . 1) (2 2 (4 2 (4 5 ())))) (4 (1 18 5 (1 . 2)) 1))
 ```
+
+`compile-file` embeds a compiled program, here a classic one:
+
+```lisp
+;; times13.clsp
+(mod (X) (* X 13))
+```
+```lisp
+(mod () (include *standard-cl-23*) (compile-file p times13.clsp) p)
+```
+```
+(2 (1 . 2) (4 (1 18 2 (1 . 13)) 1))
+```
+
+If the program fails to compile, the error is clvm_tools_rs's: `Subcompile
+failed:` and the failure as Rust prints it for debugging. A modern
+program's locations name the file of the program that compiles it.
 
 ### Programs inside programs
 
@@ -451,6 +469,5 @@ The value fix in one example:
 
 go-clsp does not yet support these clvm_tools_rs features:
 
-- **`compile-file`** inside a program.
 - **`*bitconst*`**, the classic compiler with the new number syntax.
 - **Tracing** (`run -v`, `-t`, `-y`) and the `cldb` debugger.

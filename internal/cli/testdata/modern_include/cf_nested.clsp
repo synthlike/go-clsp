@@ -1,0 +1,1 @@
+(mod (A) (include *standard-cl-23*) (compile-file p cf_classic.clsp) (a p (list A)))

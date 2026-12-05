@@ -163,6 +163,16 @@ func CompileFile(opts *Opts, content string, symbols map[string]string, classicO
 	compileMu.Lock()
 	defer compileMu.Unlock()
 	gensymCounter = 0
+	res, mod, err := compileFileMaybeOpt(opts, content, symbols, classicOptimize)
+	if mod != nil {
+		return mod.Summary, err
+	}
+	return res, err
+}
+
+// compileFileMaybeOpt is compile_file_maybe_opt, without CompileFile's
+// lock: the compiled program, or a module's output.
+func compileFileMaybeOpt(opts *Opts, content string, symbols map[string]string, classicOptimize bool) (*SExp, *ModuleOutput, error) {
 	var res *SExp
 	var mod *ModuleOutput
 	var err error
@@ -187,16 +197,16 @@ func CompileFile(opts *Opts, content string, symbols map[string]string, classicO
 		res, mod, err = compilePreFormsOutput(ctx, opts, preForms)
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if mod != nil {
 		// each export was finished as it was compiled
-		return mod.Summary, nil
+		return nil, mod, nil
 	}
 	if classicOptimize {
-		return runOptimizer(res)
+		res, err = runOptimizer(res)
 	}
-	return res, nil
+	return res, nil, err
 }
 
 // runSexpLimit runs sexp on context, failing with "timeout" after limit

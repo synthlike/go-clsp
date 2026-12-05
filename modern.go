@@ -1,6 +1,8 @@
 package clsp
 
 import (
+	"errors"
+
 	clvm "github.com/synthlike/go-clvm"
 
 	"github.com/synthlike/go-clsp/modern"
@@ -17,14 +19,33 @@ func init() {
 		c.SourceFile = filename
 		prog, err := Assemble(a, text)
 		if err != nil {
-			return nil, err
+			return nil, classicCompileError(err)
 		}
 		_, r, err := c.Run(a, prog, clvm.Nil, Stage2, 0)
 		if err != nil {
-			return nil, err
+			return nil, classicCompileError(err)
 		}
 		return modern.ConvertFromClvm(a, modern.StartOf(filename), r), nil
 	}
+}
+
+// nodePtrIndexMask selects a NodePtr's index, below its type bits, as
+// clvm_rs's NodePtr::index does.
+const nodePtrIndexMask = 1<<26 - 1
+
+// classicCompileError is err as clvm_tools_rs's CompileError::Classic
+// holds it: the node the error names (nil for a read error) and its text.
+func classicCompileError(err error) *modern.ClassicCompileError {
+	var e *clvm.EvalErr
+	if !errors.As(err, &e) {
+		return &modern.ClassicCompileError{NodeType: "SmallAtom", Msg: err.Error()}
+	}
+	types := map[clvm.ObjectType]string{clvm.Pair: "Pair", clvm.Bytes: "Bytes", clvm.SmallAtom: "SmallAtom"}
+	msg := e.Error()
+	if e.Kind == clvm.KindInternal {
+		msg = e.Msg
+	}
+	return &modern.ClassicCompileError{NodeType: types[e.Node.Type()], Index: uint32(e.Node) & nodePtrIndexMask, Msg: msg}
 }
 
 // IsModernDialect reports whether dialect (as Dialect returns it) selects
