@@ -135,12 +135,18 @@ sources:
 - `CHIA_BLOCKCHAIN=/path/to/chia-blockchain go test -run ChiaPuzzles .`
   compiles the checkout's puzzles and compares each with its `.clsp.hex`;
   all 56 classic and 9 modern puzzles at chia-blockchain b98219687 match.
-- `CLVM_TOOLS_RS_RUN=/path/to/clvm_tools_rs/target/release/run go test
+- `CLVM_TOOLS_RS_RUN=/path/to/chialisp/target/release/run go test
   -run Differential ./internal/cli` compares generated classic programs
   with clvm_tools_rs (`DIFF_CASES` and `DIFF_SEED` vary them), and the
   modern programs with clvm_tools_rs and go-clsp. With `UPDATE_EXPECTED=1`
   it rewrites `modern_expected.jsonl`, which is needed after adding a
   program.
+
+The recorded upstream outputs come from chialisp 0.7.0 (clvm_tools_rs's
+new name), commit `b23b142a`. The differential test rewrites
+`modern_expected.jsonl` only with that version.
+[`internal/cli/testdata/UPSTREAM.md`](internal/cli/testdata/UPSTREAM.md)
+shows how to build the pinned tools and regenerate each recorded output.
 
 ## License
 
