@@ -2,6 +2,8 @@ package clsp
 
 import (
 	clvm "github.com/synthlike/go-clvm"
+
+	"github.com/synthlike/go-clsp/modern"
 )
 
 // DefaultMaxCost is the run tool's default cost limit.
@@ -73,12 +75,27 @@ func (c *Compiler) Run(a *clvm.Allocator, program, env clvm.NodePtr, stage Stage
 	return cost, r.Node, nil
 }
 
-// Compile compiles a classic Chialisp program given as source text, such
-// as (mod (X) (+ X 1)), returning the CLVM program.
+// Compile compiles a Chialisp program given as source text, such as
+// (mod (X) (+ X 1)), returning the CLVM program. A program that includes a
+// modern dialect, such as *standard-cl-23*, goes to the modern compiler
+// (see CompileModern), with c.Optimize; the others are classic Chialisp.
+//
+// Errors are a *SyntaxError, a *clvm.EvalErr from classic compilation, or
+// a *modern.CompileErr from modern compilation.
 func (c *Compiler) Compile(a *clvm.Allocator, source string) (clvm.NodePtr, error) {
 	prog, err := Assemble(a, source)
 	if err != nil {
 		return clvm.Nil, err
+	}
+	if d := Dialect(a, prog); d != "" {
+		if !IsModernDialect(d) {
+			return clvm.Nil, &SyntaxError{Msg: "the " + d + " dialect is not supported"}
+		}
+		res, err := c.CompileModern(source, d, c.Optimize)
+		if err != nil {
+			return clvm.Nil, err
+		}
+		return modern.ToClvm(a, res)
 	}
 	_, r, err := c.Run(a, prog, clvm.Nil, Stage2, 0)
 	return r, err
@@ -86,7 +103,7 @@ func (c *Compiler) Compile(a *clvm.Allocator, source string) (clvm.NodePtr, erro
 
 // knownDialects are the (include NAME) forms with which clvm_tools_rs
 // selects another dialect: the modern compiler, or classic with extra
-// numeric constants (*bitconst*). This package implements none of them.
+// numeric constants (*bitconst*). This package implements the modern ones.
 var knownDialects = map[string]bool{
 	"*standard-cl-21*": true, "*standard-cl-22*": true, "*standard-cl-23*": true,
 	"*standard-cl-23.1*": true, "*standard-cl-24*": true, "*standard-cl-25*": true,
@@ -96,7 +113,7 @@ var knownDialects = map[string]bool{
 
 // Dialect returns the dialect a program asks for with an (include NAME)
 // form anywhere in it, such as *standard-cl-23*, or "" for classic
-// Chialisp. Only classic Chialisp is implemented.
+// Chialisp.
 func Dialect(a *clvm.Allocator, program clvm.NodePtr) string {
 	items, ok := properList(a, program)
 	if !ok {
