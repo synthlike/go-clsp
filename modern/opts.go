@@ -1,0 +1,152 @@
+package modern
+
+import (
+	"os"
+	"path/filepath"
+)
+
+// AcceptedDialect is how a dialect is spoken: its stepping (21 for
+// *standard-cl-21*, 0 for none) and feature flags.
+type AcceptedDialect struct {
+	Stepping              int
+	Strict                bool
+	IntFix                bool
+	ExtraNumericConstants bool
+	CseDominance          bool
+}
+
+// optStrategyBaseStepping is the first stepping that uses the general
+// optimizer; 21 and 22 optimize their own ways.
+const optStrategyBaseStepping = 23
+
+type dialectDescription struct {
+	accepted AcceptedDialect
+	content  string
+}
+
+func versionPrelude(n string) string { return "(\n    (defconstant *chialisp-version* " + n + ")\n)" }
+
+// knownDialects are the (include NAME) forms that select a modern dialect.
+var knownDialects = map[string]dialectDescription{
+	"*standard-cl-21*":   {AcceptedDialect{Stepping: 21}, versionPrelude("21")},
+	"*strict-cl-21*":     {AcceptedDialect{Stepping: 21, Strict: true}, versionPrelude("22")},
+	"*standard-cl-22*":   {AcceptedDialect{Stepping: 22}, versionPrelude("22")},
+	"*standard-cl-23*":   {AcceptedDialect{Stepping: 23, Strict: true}, versionPrelude("23")},
+	"*standard-cl-23.1*": {AcceptedDialect{Stepping: 23, Strict: true, IntFix: true}, versionPrelude("23")},
+	"*standard-cl-24*":   {AcceptedDialect{Stepping: 24, Strict: true, IntFix: true}, versionPrelude("24")},
+	"*standard-cl-25*":   {AcceptedDialect{Stepping: 25, Strict: true, IntFix: true}, versionPrelude("25")},
+	"*standard-cl-nc25*": {AcceptedDialect{Stepping: 25, Strict: true, IntFix: true, ExtraNumericConstants: true}, versionPrelude("25")},
+	"*bitconst*":         {AcceptedDialect{IntFix: true, ExtraNumericConstants: true}, "()"},
+	"*standard-cl-26*":   {AcceptedDialect{Stepping: 26, Strict: true, IntFix: true}, versionPrelude("26")},
+}
+
+// Opts are the compiler options (clvm_tools_rs's CompilerOpts). Opts are
+// copied, not changed, when compilation varies them.
+type Opts struct {
+	Filename          string
+	IncludeDirs       []string
+	InDefun           bool
+	Stdenv            bool
+	Optimize          bool
+	FrontendOpt       bool
+	FrontendCheckLive bool
+	StartEnv          *SExp
+	DisassemblyVer    int // -1 for none
+	Dialect           AcceptedDialect
+
+	codeGenerator *PrimaryCodegen
+	primMap       map[string]*SExp
+}
+
+// NewOpts are clvm_tools_rs's DefaultCompilerOpts for a file name.
+func NewOpts(filename string) *Opts {
+	return &Opts{
+		Filename:          filename,
+		IncludeDirs:       []string{"."},
+		Stdenv:            true,
+		FrontendCheckLive: true,
+		DisassemblyVer:    -1,
+		primMap:           defaultPrimMap(),
+	}
+}
+
+func (o *Opts) clone() *Opts { c := *o; return &c }
+
+func (o *Opts) withStdenv(v bool) *Opts             { c := o.clone(); c.Stdenv = v; return c }
+func (o *Opts) withDialect(d AcceptedDialect) *Opts { c := o.clone(); c.Dialect = d; return c }
+func (o *Opts) withInDefun(v bool) *Opts            { c := o.clone(); c.InDefun = v; return c }
+func (o *Opts) withOptimize(v bool) *Opts           { c := o.clone(); c.Optimize = v; return c }
+func (o *Opts) withFrontendOpt(v bool) *Opts        { c := o.clone(); c.FrontendOpt = v; return c }
+func (o *Opts) withStartEnv(e *SExp) *Opts          { c := o.clone(); c.StartEnv = e; return c }
+func (o *Opts) withFilename(f string) *Opts         { c := o.clone(); c.Filename = f; return c }
+func (o *Opts) withCodeGenerator(g *PrimaryCodegen) *Opts {
+	c := o.clone()
+	c.codeGenerator = g
+	return c
+}
+func (o *Opts) withPrimMap(m map[string]*SExp) *Opts { c := o.clone(); c.primMap = m; return c }
+
+// readNewFile finds an included file: the built-in *macros* and dialect
+// preludes, or a file in the include directories.
+func (o *Opts) readNewFile(incFrom, filename string) (string, []byte, error) {
+	if filename == "*macros*" {
+		if o.Dialect.Strict {
+			return filename, []byte(advancedMacros), nil
+		}
+		return filename, []byte(standardMacros), nil
+	}
+	if d, ok := knownDialects[filename]; ok {
+		return filename, []byte(d.content), nil
+	}
+	for _, dir := range o.IncludeDirs {
+		p := filepath.Join(dir, filename)
+		if b, err := os.ReadFile(p); err == nil {
+			return p, b, nil
+		}
+	}
+	return "", nil, errAt(StartOf(incFrom), "could not find "+filename+" to include")
+}
+
+// standardMacros and advancedMacros are clvm_tools_rs's *macros* for
+// non-strict and strict dialects, as indoc! leaves them.
+const standardMacros = `(
+(defmacro if (A B C) (qq (a (i (unquote A) (com (unquote B)) (com (unquote C))) @)))
+(defmacro list ARGS
+                (defun compile-list
+                       (args)
+                       (if args
+                           (qq (c (unquote (f args))
+                                 (unquote (compile-list (r args)))))
+                           ()))
+                (compile-list ARGS)
+        )
+(defun-inline / (A B) (f (divmod A B)))
+)
+`
+
+const advancedMacros = `(
+(defmac __chia__primitive__if (A B C)
+  (qq (a (i (unquote A) (com (unquote B)) (com (unquote C))) @))
+  )
+
+(defun __chia__if (ARGS)
+  (__chia__primitive__if (r (r (r ARGS)))
+    (qq (a (i (unquote (f ARGS)) (com (unquote (f (r ARGS)))) (com (unquote (__chia__if (r (r ARGS)))))) @))
+    (qq (a (i (unquote (f ARGS)) (com (unquote (f (r ARGS)))) (com (unquote (f (r (r ARGS)))))) @))
+    )
+  )
+
+(defmac if ARGS (__chia__if ARGS))
+
+(defun __chia__compile-list (args)
+  (if args
+    (c 4 (c (f args) (c (__chia__compile-list (r args)) ())))
+    ()
+    )
+  )
+
+(defmac list ARGS (__chia__compile-list ARGS))
+
+(defun-inline / (A B) (f (divmod A B)))
+)
+`
