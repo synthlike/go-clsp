@@ -37,7 +37,8 @@ a := clvm.NewAllocator()
 c := clsp.NewCompiler("include") // include search paths
 puzzle, err := c.Compile(a, `(mod (X) (defun square (n) (* n n)) (square (+ X 1)))`)
 if err != nil {
-	// a *clsp.SyntaxError, or a *clvm.EvalErr from compilation
+	// a *clsp.SyntaxError, a *clvm.EvalErr from classic compilation, or a
+	// *modern.CompileErr from modern compilation
 }
 fmt.Println(clsp.Disassemble(a, puzzle, clsp.OperatorsLatestVersion))
 // (a (q 2 2 (c 2 (c (+ 5 (q . 1)) ()))) (c (q 18 5 5) 1))
@@ -47,14 +48,18 @@ res, _ := clvm.RunProgram(a, clvm.NewChiaDialect(0), puzzle, env, 0)
 fmt.Println(clsp.Disassemble(a, res.Node, clsp.OperatorsLatestVersion)) // 25
 ```
 
+`Compile` reads the program's dialect: one that includes a modern dialect,
+such as `(include *standard-cl-23*)`, is compiled by the modern compiler.
+Set `Compiler.Optimize` to optimize it as `run -O` does.
+
 | Area | API |
 | --- | --- |
-| Compiling | `NewCompiler(searchPaths...)`, `Compile` (source text), `Run` (what the `run` tool does, with its cost accounting); `Compiler.SourceFile`, `OperatorsVersion`, `ExtraSymbols` |
+| Compiling | `NewCompiler(searchPaths...)`, `Compile` (source text, classic or modern), `Run` (what the `run` tool does for classic programs, with its cost accounting); `Compiler.SourceFile`, `OperatorsVersion`, `ExtraSymbols`, `Optimize` |
 | Results | `Compiler.Symbols` (tree hash to name for compiled functions and constants), `TakePrints` (runtime prints) |
 | Text | `Assemble`, `Disassemble` (operator keywords for an operator version), `DisassembleData`, `KeywordToAtom`, `KeywordFromAtom` |
 | Hex | `DecodeHex` (the classic tools' lenient hex reader) |
 | Dialects | `Dialect` returns the dialect a program includes, or "" for classic; `IsModernDialect` |
-| Modern | `Compiler.CompileModern(source, dialect, optimize)` returns the compiled program as a `*modern.SExp`; `modern.ToClvm` converts it to a node |
+| Modern | `Compiler.CompileModern(source, dialect, optimize)` returns the compiled program as the modern compiler's `*modern.SExp` (its `String` is what `run` prints); `modern.ToClvm` converts it to a node |
 
 The `Compiler` is itself a go-clvm `Dialect`: compilation runs as CLVM, with
 `com`, `opt` and the other compiler operators added to the Chia operators.

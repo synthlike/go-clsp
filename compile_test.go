@@ -1,10 +1,13 @@
 package clsp
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
 	clvm "github.com/synthlike/go-clvm"
+
+	"github.com/synthlike/go-clsp/modern"
 )
 
 // runText runs src on env as the run tool does and renders the result or
@@ -86,6 +89,41 @@ func TestCompileAPI(t *testing.T) {
 	}
 	if got := Disassemble(a, n, OperatorsLatestVersion); got != "(* 2 (q . 2))" {
 		t.Errorf("Compile = %s", got)
+	}
+}
+
+func TestCompileModern(t *testing.T) {
+	a := clvm.NewAllocator()
+	c := NewCompiler()
+	src := "(mod (X) (include *standard-cl-23*) (defun sq (n) (* n n)) (sq (+ X 1)))"
+	n, err := c.Compile(a, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Disassemble(a, n, OperatorsLatestVersion); got != "(a (q 2 2 (c 2 (c (+ 5 (q . 1)) ()))) (c (q 18 5 5) 1))" {
+		t.Errorf("Compile = %s", got)
+	}
+	env, _ := Assemble(a, "(4)")
+	res, err := clvm.RunProgram(a, clvm.NewChiaDialect(0), n, env, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Disassemble(a, res.Node, OperatorsLatestVersion); got != "25" {
+		t.Errorf("result = %s", got)
+	}
+	if len(c.Symbols) == 0 {
+		t.Error("no symbols recorded")
+	}
+
+	_, err = c.Compile(a, "(mod (X) (include *standard-cl-23*) (+ X Y))")
+	var ce *modern.CompileErr
+	if !errors.As(err, &ce) || ce.Msg != "Unbound use of Y as a variable name" {
+		t.Errorf("unbound variable: %v", err)
+	}
+	_, err = c.Compile(a, "(mod (X) (include *bitconst*) X)")
+	var se *SyntaxError
+	if !errors.As(err, &se) {
+		t.Errorf("*bitconst*: %v", err)
 	}
 }
 

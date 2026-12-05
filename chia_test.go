@@ -8,8 +8,6 @@ import (
 	"testing"
 
 	clvm "github.com/synthlike/go-clvm"
-
-	"github.com/synthlike/go-clsp/modern"
 )
 
 // TestChiaPuzzles compiles the Chialisp puzzles (classic and modern) of a
@@ -32,15 +30,6 @@ func TestChiaPuzzles(t *testing.T) {
 		return nil
 	})
 	compiled, modernCount := 0, 0
-	writeHex := func(rel string, a *clvm.Allocator, out clvm.NodePtr, want []byte) {
-		b, err := clvm.NodeToBytes(a, out)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := hex.EncodeToString(b); got != strings.Join(strings.Fields(string(want)), "") {
-			t.Errorf("%s: compiled to %.60s..., not the published hex", rel, got)
-		}
-	}
 	for _, hexFile := range hexFiles {
 		src := strings.TrimSuffix(hexFile, ".hex")
 		text, err := os.ReadFile(src)
@@ -60,27 +49,24 @@ func TestChiaPuzzles(t *testing.T) {
 		}
 		c := NewCompiler(append([]string{filepath.Dir(src)}, include...)...)
 		c.SourceFile = src
-		if d := Dialect(a, prog); d != "" {
-			res, err := c.CompileModern(string(text), d, true)
-			if err != nil {
-				t.Errorf("%s: %v", rel, err)
-				continue
-			}
-			out, err := modern.ToClvm(a, res)
-			if err != nil {
-				t.Fatal(err)
-			}
-			writeHex(rel, a, out, want)
-			modernCount++
-			continue
-		}
-		_, out, err := c.Run(a, prog, clvm.Nil, Stage2, DefaultMaxCost)
+		c.Optimize = true // chia builds its modern puzzles with -O
+		out, err := c.Compile(a, string(text))
 		if err != nil {
 			t.Errorf("%s: %v", rel, err)
 			continue
 		}
-		writeHex(rel, a, out, want)
-		compiled++
+		b, err := clvm.NodeToBytes(a, out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := hex.EncodeToString(b); got != strings.Join(strings.Fields(string(want)), "") {
+			t.Errorf("%s: compiled to %.60s..., not the published hex", rel, got)
+		}
+		if Dialect(a, prog) != "" {
+			modernCount++
+		} else {
+			compiled++
+		}
 	}
 	if compiled == 0 {
 		t.Fatal("no classic puzzles found")

@@ -28,6 +28,11 @@ type Compiler struct {
 	// ExtraSymbols adds argument and environment details to the symbol
 	// table, as clvm_tools_rs's -g does.
 	ExtraSymbols bool
+	// Optimize asks Compile to optimize modern Chialisp, as run -O does.
+	// Classic Chialisp is always optimized, and modern dialects from
+	// stepping 23 always run their own optimizer; Optimize adds the
+	// classic optimizer's pass over the result.
+	Optimize bool
 
 	// Symbols collects the symbol table (tree hash of each compiled
 	// function or constant, in hex, to its name) of the mods compiled.
