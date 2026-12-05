@@ -1,0 +1,104 @@
+package clsp
+
+import (
+	"strings"
+	"testing"
+
+	clvm "github.com/synthlike/go-clvm"
+)
+
+// runText runs src on env as the run tool does and renders the result or
+// the error the way the tool prints it.
+func runText(t *testing.T, src, env string) string {
+	t.Helper()
+	a := clvm.NewAllocator()
+	prog, err := Assemble(a, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, err := Assemble(a, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, r, err := NewCompiler().Run(a, prog, args, Stage2, DefaultMaxCost)
+	if err != nil {
+		e := err.(*clvm.EvalErr)
+		msg := e.Error()
+		if e.Kind == clvm.KindInternal {
+			msg = e.Msg
+		}
+		return "FAIL: " + msg + " " + Disassemble(a, e.Node, OperatorsLatestVersion)
+	}
+	return Disassemble(a, r, OperatorsLatestVersion)
+}
+
+// Expected values are clvm_tools_rs run output.
+func TestCompile(t *testing.T) {
+	cases := []struct{ src, want string }{
+		{"(mod (X) (+ X 1))", "(+ 2 (q . 1))"},
+		{"(mod (X Y) (defun sq (n) (* n n)) (sq (+ X Y)))", "(a (q 2 2 (c 2 (c (+ 5 11) ()))) (c (q 18 5 5) 1))"},
+		{"(mod (A) (defconstant B 5) (defun-inline f (x) (+ x B)) (f A))", "(+ 2 (q . 5))"},
+		{"(mod ((A . B) C) (list A B C))", "(c 4 (c 6 (c 5 ())))"},
+		{"(mod (A) (defun-inline g ((x . y)) (+ x y)) (g A))", "(+ 4 6)"},
+		{"(mod (A) (defun-inline g ((x y) z) (+ x y z)) (g A 1))", "(+ 4 10 (q . 1))"},
+		{"(mod (A) (defun-inline g (@ w (x y)) (list w x y)) (g A 1))", "(c (c 2 (q 1)) (c 2 (q 1)))"},
+		{"(mod (@ all (A B)) (list all A B))", "(c 1 (c 2 (c 5 ())))"},
+		{"(mod (N) (defun fact (K) (if (= K 1) 1 (* K (fact (- K 1))))) (fact N))",
+			"(a (q 2 2 (c 2 (c 5 ()))) (c (q 2 (i (= 5 (q . 1)) (q 1 . 1) (q 18 5 (a 2 (c 2 (c (- 5 (q . 1)) ()))))) 1) 1))"},
+		{"(mod (X) (defconst C (sha256 1 2)) (defconst D (+ C 1)) (list C D X))",
+			"(a (q 4 4 (c 6 (c 5 ()))) (c (q 0xa12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222 . 0xa12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63223) 1))"},
+		{"(mod (X) (defmacro twice (V) (qq (+ (unquote V) (unquote V)))) (twice X))", "(+ 2 2)"},
+		{"(mod (X) (/ X 3))", "(f (divmod 2 (q . 3)))"},
+		{"(mod (X) (f (c X 2)))", "2"},
+		{"(a (mod (X) (+ X 1)) (q 5))", "6"},
+		{"(qq (1 (unquote (+ 2 3)) (qq (unquote (unquote (+ 1 1))))))", `(q 5 (29041 ("unquote" 2)))`},
+		{"(lambda (x) (* x x))", "(* 2 2)"},
+		{`(sha256 "hello" "world")`, "0x936a185caaa266bb9cbe981e9e05cb78cd732b0b3280eb944412bb6f8f8f07af"},
+		{"(if (q . 1) (q . 2) (q . 3))", "2"},
+		{"(x 1)", "FAIL: clvm raise 1"},
+		{"(mod (X) (quote 1 2))", `FAIL: Compilation error while compiling [("quote" 1 2)]. quote takes exactly one argument. ("quote" 1 2)`},
+		{"(mod (X) (foo X))", `FAIL: can't compile ("foo" 88), unknown operator ("foo" 88)`},
+		{"(mod (X) (defun g (a) a) (defun g (b) b) (g X))", `FAIL: symbol "g" redefined ("defun" 103 (98) 98)`},
+		{"(mod (X) (defconst A B) (defconst B A) A)", "FAIL: got stuck untangling defconst dependencies ()"},
+		{"(mod (X) (blah 1 2) X)", `FAIL: expected defun, defmacro, defconst, compile-file or defconstant ("blah" 1 2)`},
+	}
+	for _, c := range cases {
+		if got := runText(t, c.src, "()"); got != c.want {
+			t.Errorf("run %s\n got %s\nwant %s", c.src, got, c.want)
+		}
+	}
+}
+
+func TestRunawayMacroFails(t *testing.T) {
+	// The inline's own name f is the f operator its destructuring expands
+	// into, so it expands forever; clvm_tools_rs overflows its stack.
+	got := runText(t, "(mod (A) (defun-inline f ((x . y)) (+ x y)) (f A))", "()")
+	if !strings.HasPrefix(got, "FAIL: optimization nested too deeply") {
+		t.Errorf("got %.100s", got)
+	}
+}
+
+func TestCompileAPI(t *testing.T) {
+	a := clvm.NewAllocator()
+	n, err := NewCompiler().Compile(a, "(mod (X) (* X 2))")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Disassemble(a, n, OperatorsLatestVersion); got != "(* 2 (q . 2))" {
+		t.Errorf("Compile = %s", got)
+	}
+}
+
+func TestDebugPrint(t *testing.T) {
+	a := clvm.NewAllocator()
+	prog, _ := Assemble(a, `(c (debug_print (q . "here") (q 1 2)) (q . 3))`)
+	c := NewCompiler()
+	_, r, err := c.Run(a, prog, clvm.Nil, Stage0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prints, dropped := c.TakePrints()
+	if got := Disassemble(a, r, 2); got != "(() . 3)" || len(prints) != 1 || prints[0].String() != "here: (q 2)" || dropped != 0 {
+		t.Errorf("got %s, prints %v", got, prints)
+	}
+}
