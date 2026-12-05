@@ -120,8 +120,11 @@ It differs where clvm_tools_rs is nondeterministic or crashes:
 $ go test ./...
 ```
 
-runs the unit tests and clvm_tools' command fixtures (vendored in
-`internal/cli/testdata`). Two more suites run when pointed at external
+runs the unit tests, clvm_tools' command fixtures (vendored in
+`internal/cli/testdata`), and the modern compiler on
+`internal/cli/testdata/modern_programs.txt`: 91 programs in every modern
+dialect, with and without `-O`, compared with clvm_tools_rs's output in
+`modern_expected.jsonl` (`-short` checks a fifth of them). Two more suites run when pointed at external
 sources:
 
 - `CHIA_BLOCKCHAIN=/path/to/chia-blockchain go test -run ChiaPuzzles .`
@@ -129,9 +132,10 @@ sources:
   all 56 classic and 9 modern puzzles at chia-blockchain b98219687 match.
 - `CLVM_TOOLS_RS_RUN=/path/to/clvm_tools_rs/target/release/run go test
   -run Differential ./internal/cli` compares generated classic programs
-  with clvm_tools_rs (`DIFF_CASES` and `DIFF_SEED` vary them), and
-  compiles `testdata/modern_programs.txt` in every modern dialect, with and
-  without `-O`.
+  with clvm_tools_rs (`DIFF_CASES` and `DIFF_SEED` vary them), and the
+  modern programs with clvm_tools_rs and go-clsp. With `UPDATE_EXPECTED=1`
+  it rewrites `modern_expected.jsonl`, which is needed after adding a
+  program.
 
 ## License
 
