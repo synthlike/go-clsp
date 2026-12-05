@@ -784,8 +784,9 @@ func (p *preprocessor) importModule(loc, kw, nl Srcloc, includes *[]IncludeDesc,
 // importNewModule is import_new_module: it reads NAME.clsp, a program to
 // compile, or else NAME.clinc, a library.
 func (p *preprocessor) importNewModule(loc, kw, nl Srcloc, includes *[]IncludeDesc, name importLongName) ([]*SExp, error) {
-	if _, _, err := p.opts.readNewFile(p.opts.Filename, name.filename(".clsp")); err == nil {
-		return nil, errAt(loc, "importing a program ("+name.filename(".clsp")+") is not supported yet")
+	if fullName, content, err := p.opts.readNewFile(p.opts.Filename, name.filename(".clsp")); err == nil {
+		*includes = append(*includes, IncludeDesc{KW: kw, NL: nl, Name: []byte(fullName), Kind: IncludeModule})
+		return p.importProgram(includes, fullName, content)
 	}
 	fullName, content, err := p.opts.readNewFile(p.opts.Filename, name.filename(".clinc"))
 	if err != nil {
@@ -801,6 +802,95 @@ func (p *preprocessor) importNewModule(loc, kw, nl Srcloc, includes *[]IncludeDe
 	}
 	*includes = append(*includes, IncludeDesc{KW: kw, NL: nl, Name: []byte(fullName), Kind: IncludeModule})
 	return res, nil
+}
+
+// ClassicCompileHook compiles classic Chialisp text read from filename,
+// searching searchPaths for its includes. The root package sets it.
+var ClassicCompileHook func(searchPaths []string, filename, text string) (*SExp, error)
+
+// detectModern is detect_modern: the dialect the first (include NAME) form
+// of a known dialect selects, searching depth first; stepping 0 for
+// classic.
+func detectModern(s *SExp) AcceptedDialect {
+	var result AcceptedDialect
+	l, ok := s.ProperList()
+	if !ok {
+		return result
+	}
+	if len(l) == 2 && l[0].Kind == Atom && string(l[0].Bytes) == "include" && l[1].Kind == Atom {
+		if d, ok := knownDialects[decodeString(l[1].Bytes)]; ok {
+			return d.accepted
+		}
+	}
+	for _, e := range l {
+		if d := detectModern(e); d != result {
+			return d
+		}
+	}
+	return result
+}
+
+// importProgram is import_program: it compiles the program in filename and
+// gives constants for its outputs, program and program_hash, or each
+// export of a module and its hash.
+func (p *preprocessor) importProgram(includes *[]IncludeDesc, filename string, content []byte) ([]*SExp, error) {
+	srcloc := StartOf(filename)
+	preForms, err := ParseSexp(srcloc, content, 0)
+	if err != nil {
+		return nil, err
+	}
+	isModule, dialect, err := detectChialispModule(srcloc, preForms)
+	if err != nil {
+		return nil, err
+	}
+	makeConstant := func(name []byte, s *SExp) *SExp {
+		h := &HelperForm{Kind: HelperDefconstant, Const: &DefconstData{
+			Loc: srcloc, Kind: ConstComplex, Name: name, NL: srcloc, Tabled: true, Body: quotedForm(s),
+		}}
+		return h.ToSexp()
+	}
+	programConstants := func(compiled *SExp) []*SExp {
+		return []*SExp{
+			makeConstant([]byte("program"), compiled),
+			makeConstant([]byte("program_hash"), NewQuoted(srcloc, 'x', Sha256tree(compiled))),
+		}
+	}
+	if !isModule {
+		if len(preForms) == 0 {
+			return nil, errAt(srcloc, "Could not parse "+filename+" to determine dialect")
+		}
+		dialect = detectModern(preForms[0])
+		if dialect.Stepping == 0 {
+			if ClassicCompileHook == nil {
+				return nil, errAt(srcloc, "Subcompile failed: no classic compiler")
+			}
+			compiled, err := ClassicCompileHook(p.subcompileOpts.IncludeDirs, filename, string(content))
+			if err != nil {
+				return nil, errAt(srcloc, "Subcompile failed: "+err.Error())
+			}
+			return programConstants(compiled), nil
+		}
+	}
+	opts := p.subcompileOpts.withDialect(dialect).withFilename(filename)
+	ctx, err := newCompileContext(srcloc, opts)
+	if err != nil {
+		return nil, err
+	}
+	compiled, mod, err := compilePreFormsOutput(ctx, opts, preForms)
+	if err != nil {
+		return nil, err
+	}
+	if mod == nil {
+		return programConstants(compiled), nil
+	}
+	var out []*SExp
+	for _, c := range mod.Components {
+		out = append(out,
+			makeConstant(c.Shortname, c.Content),
+			makeConstant(append(append([]byte(nil), c.Shortname...), "_hash"...), NewQuoted(srcloc, 'x', c.Hash)))
+	}
+	*includes = append(*includes, mod.Includes...)
+	return out, nil
 }
 
 // importNewModuleContent is import_new_module_content: the module's

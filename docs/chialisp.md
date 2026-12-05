@@ -358,6 +358,70 @@ it is given.
 (1 16 2 (1 . 1))
 ```
 
+### Modules
+
+A file with no `mod`, made of `include`, `import`, `export` and
+definitions, is a module. clvm_tools_rs compiles it at stepping 26 at
+least, whatever dialect it includes. `run` writes each
+output to a `.hex` file beside the source and prints each output's name
+and tree hash.
+
+| Construct | Meaning |
+| --- | --- |
+| `(export (ARGS) BODY)` | The module's one program, written to `FILE.hex` and reported as `program`. |
+| `(export NAME)`, `(export NAME as ALIAS)` | A function or constant as an output: `FILE_NAME.hex`, with its hash in `FILE_NAME_hash.hex`. A module has one program or any number of named exports. |
+| `(import a.b)` | Every definition in `a/b.clinc`, or the outputs of `a/b.clsp`. |
+| `(import a.b exposing F (G as H))` | Only `F` and `G`, with `G` named `H`. |
+| `(import a.b hiding F)` | Everything except `F`. |
+| `(import qualified a.b)`, `(import qualified a.b as M)` | Names used as `a.b.F`, or `M.F`. |
+
+A `.clinc` library is a list of definitions, not wrapped in parentheses.
+Importing a `.clsp` program compiles it and binds its outputs as
+constants: `program` and `program_hash`, or each named export with its
+`_hash`. Every module imports `std.prelude` implicitly, so `std/prelude.clinc`
+must be on the search path. This repository has chialisp's copy in
+`internal/cli/testdata/chialisp/module/std`.
+
+```lisp
+;; lib/math.clinc
+(defconst TEN 10)
+(defun double (N) (* N 2))
+```
+```lisp
+;; main.clsp
+(include *standard-cl-23*)
+(import lib.math exposing double)
+(export (X) (double X))
+```
+```console
+$ ./run -i . -i internal/cli/testdata/chialisp/module main.clsp
+((program . 0xdf641f7dc54b724f2368462acabba2cd76da2f8ddde622f87230fa7c153e1aad))
+```
+
+`main.hex` holds `(a (q 2 2 (c 2 (c 5 ()))) (c (q 18 5 (q . 2)) 1))`.
+
+Named exports, and a module that imports them:
+
+```lisp
+;; named.clsp
+(include *standard-cl-23*)
+(defun inc (X) (+ X 1))
+(defconst K (* 6 7))
+(export inc)
+(export K)
+```
+```lisp
+;; user.clsp
+(include *standard-cl-23*)
+(import qualified named as N)
+(export (X) (a N.inc (list (+ X N.K))))
+```
+
+Compiling `named.clsp` writes `named_inc.hex`, `named_inc_hash.hex`,
+`named_K.hex` (`42`) and `named_K_hash.hex`. Compiling `user.clsp`
+compiles `named.clsp` again, writing the same files, then `user.hex`;
+run with `(5)`, it gives `48`.
+
 ## What changes from version to version
 
 | From | Change |
@@ -370,7 +434,7 @@ it is given.
 | 24 | No change in compiled code from 23.1. |
 | 25 | clvm_tools_rs makes the let-body decisions (inline or separate function) in a fixed order instead of a random one. go-clsp always uses that fixed order, so in 23 and 24 it can pick a different (equally small) program than a given clvm_tools_rs run. |
 | nc25 | 25 with `0b`, `0o` and `0X` numbers. |
-| 26 | Environment paths are no longer cut to 64 bits, and common subexpressions are handled in source order rather than hash order. clvm_tools_rs compiles modules (see below) as 26. |
+| 26 | Environment paths are no longer cut to 64 bits, and common subexpressions are handled in source order rather than hash order. clvm_tools_rs compiles [modules](#modules) as 26. |
 
 The value fix in one example:
 
@@ -387,9 +451,6 @@ The value fix in one example:
 
 go-clsp does not yet support these clvm_tools_rs features:
 
-- **Importing programs into modules**: modules compile, with `import` of
-  `.clinc` libraries, but importing a `.clsp` program fails with
-  "importing a program ... is not supported yet".
 - **`compile-file`** inside a program.
 - **`*bitconst*`**, the classic compiler with the new number syntax.
 - **Tracing** (`run -v`, `-t`, `-y`) and the `cldb` debugger.

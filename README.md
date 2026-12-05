@@ -21,13 +21,13 @@ the same compiled programs, results, costs and error text. It covers:
   `defmac`, strict mode and the stepping 22 and 23 optimizers;
 - module-style Chialisp: a main export or named exports (functions and
   constants, with their `_hash` companions), `import` of `.clinc`
-  libraries (`exposing`, `hiding`, `qualified`, `as`), the implicit
-  `std.prelude`, the `.hex` output files and the module diagnostics.
+  libraries and `.clsp` programs (`exposing`, `hiding`, `qualified`,
+  `as`), the implicit `std.prelude`, the `.hex` output files and the
+  module diagnostics.
 
 [docs/chialisp.md](docs/chialisp.md) describes each Chialisp version and
-the constructs it supports, with examples. Importing `.clsp` programs
-into a module, `compile-file` and the `*bitconst*` dialect are not
-implemented yet.
+the constructs it supports, with examples. `compile-file` and the
+`*bitconst*` dialect are not implemented yet.
 
 ## Library
 
@@ -133,8 +133,11 @@ runs the unit tests, clvm_tools' command fixtures (vendored in
 `internal/cli/testdata`), and the modern compiler on
 `internal/cli/testdata/modern_programs.txt`: 91 programs in every modern
 dialect, with and without `-O`, compared with clvm_tools_rs's output in
-`modern_expected.jsonl` (`-short` checks a fifth of them). Two more suites run when pointed at external
-sources:
+`modern_expected.jsonl` (`-short` checks a fifth of them). It also
+compiles the module cases in `internal/cli/testdata/chialisp/module` and
+`internal/cli/testdata/modules` and compares the output and the `.hex`
+files with `modules_expected.jsonl` (`-short` leaves out the `-O`
+variants). Two more suites run when pointed at external sources:
 
 - `CHIA_BLOCKCHAIN=/path/to/chia-blockchain go test -run ChiaPuzzles .`
   compiles the checkout's puzzles and compares each with its `.clsp.hex`;
@@ -147,9 +150,7 @@ sources:
   program. It also compiles the module cases
   (`internal/cli/testdata/chialisp/module` and `internal/cli/testdata/modules`)
   and checks them against `modules_expected.jsonl`, the output and the hex
-  files clvm_tools_rs wrote. Comparing go-clsp with that file
-  (`CLSP_MODULES=1 go test -run ModulesExpected ./internal/cli`) waits for
-  module support.
+  files clvm_tools_rs wrote.
 
 The recorded upstream outputs come from chialisp 0.7.0 (clvm_tools_rs's
 new name), commit `b23b142a`. The differential test rewrites

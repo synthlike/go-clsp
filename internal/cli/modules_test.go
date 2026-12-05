@@ -213,134 +213,17 @@ func checkModuleCaseList(t *testing.T, want []moduleCase) {
 	}
 }
 
-// modulesPassing names the module cases go-clsp compiles as clvm_tools_rs
-// does, with and without -O, by moduleCaseName. TestModulesExpected
-// checks them on every run. The other cases are compared only with
-// CLSP_MODULES=1, until module support covers them.
-var modulesPassing = map[string]bool{
-	// classic programs: run compiles them with the classic compiler
-	upstreamModules + "/impzz.clsp":                         true,
-	upstreamModules + "/programs/classic.clsp":              true,
-	upstreamModules + "/programs/two-outputs-constant.clsp": true,
-	upstreamModules + "/programs/zerozero.clsp":             true,
-	upstreamModules + "/unlabeled-module.clsp":              true,
-	// single main exports, library imports and module diagnostics
-	upstreamModules + "/cache-test-1.clsp":           true,
-	upstreamModules + "/modtest1.clsp":               true,
-	upstreamModules + "/modtest1_assign.clsp":        true,
-	upstreamModules + "/modtest1_lambda.clsp":        true,
-	upstreamModules + "/modtest2_lambda.clsp":        true,
-	upstreamModules + "/programs/p1.clsp":            true,
-	upstreamModules + "/test-import-constant.clsp":   true,
-	upstreamModules + "/test_deep_compare.clsp":      true,
-	upstreamModules + "/test_factorial.clsp":         true,
-	upstreamModules + "/test_factorial_renamed.clsp": true,
-	upstreamModules + "/test_handcalc.clsp":          true,
-	upstreamModules + "/test_prepend.clsp":           true,
-	localModules + "/(source)":                       true,
-	localModules + "/defmacro_in_module.clsp":        true,
-	localModules + "/dialect22.clsp":                 true,
-	localModules + "/dialect24.clsp":                 true,
-	localModules + "/dialect25.clsp":                 true,
-	localModules + "/dialect26.clsp":                 true,
-	localModules + "/export_malformed.clsp":          true,
-	localModules + "/exposing.clsp":                  true,
-	localModules + "/exposing_as.clsp":               true,
-	localModules + "/hiding.clsp":                    true,
-	localModules + "/hiding_used.clsp":               true,
-	localModules + "/import_all.clsp":                true,
-	localModules + "/import_empty.clsp":              true,
-	localModules + "/main_and_named.clsp":            true,
-	localModules + "/missing_module.clsp":            true,
-	localModules + "/missing_name.clsp":              true,
-	localModules + "/namespace.clsp":                 true,
-	localModules + "/namespace_bad.clsp":             true,
-	localModules + "/namespace_noname.clsp":          true,
-	localModules + "/no_export.clsp":                 true,
-	localModules + "/qualified.clsp":                 true,
-	localModules + "/qualified_as.clsp":              true,
-	localModules + "/qualified_unqual.clsp":          true,
-	localModules + "/std_prelude.clsp":               true,
-	localModules + "/strict21.clsp":                  true,
-	localModules + "/two_mains.clsp":                 true,
-	localModules + "/undefined_fn.clsp":              true,
-	// named exports
-	upstreamModules + "/deinline_module_blowup.clsp":               true,
-	upstreamModules + "/illegal-constant-arrangement-1.clsp":       true,
-	upstreamModules + "/legal-all-tabled.clsp":                     true,
-	upstreamModules + "/modtest2.clsp":                             true,
-	upstreamModules + "/programs/single-constant.clsp":             true,
-	upstreamModules + "/programs/three-outputs-common.clsp":        true,
-	upstreamModules + "/programs/two-outputs.clsp":                 true,
-	upstreamModules + "/tear-off-lambda-from-constant.clsp":        true,
-	upstreamModules + "/test-export-constant-and-function.clsp":    true,
-	upstreamModules + "/test-export-constant.clsp":                 true,
-	upstreamModules + "/test-export-foreign-constant.clsp":         true,
-	upstreamModules + "/test-export-foreign-function.clsp":         true,
-	upstreamModules + "/test_staged_constants.clsp":                true,
-	upstreamModules + "/test_staged_constants_multiple_iters.clsp": true,
-	localModules + "/const_cycle.clsp":                             true,
-	localModules + "/export_const_fn.clsp":                         true,
-	localModules + "/export_dup.clsp":                              true,
-	localModules + "/export_undefined.clsp":                        true,
-}
-
-// moduleCaseName is the case's directory and source file, or "(source)"
-// for the case that gives its source on the command line.
-func moduleCaseName(c moduleCase) string {
-	src := c.Args[len(c.Args)-1]
-	if strings.HasPrefix(src, "(") {
-		src = "(source)"
-	}
-	return c.Dir + "/" + src
-}
-
-func moduleCaseMatches(got, want moduleCase) bool {
-	return got.Out == want.Out && maps.Equal(got.Files, want.Files)
-}
-
 // TestModulesExpected compiles the module cases and compares the output
-// and written files with what clvm_tools_rs did: the cases in
-// modulesPassing, or all of them with CLSP_MODULES=1, which also lists the
-// cases that match but aren't in modulesPassing. -O doesn't change how a
+// and written files with what clvm_tools_rs did. -O doesn't change how a
 // module compiles, so -short leaves out the cases with -O.
 func TestModulesExpected(t *testing.T) {
 	want := readModulesExpected(t)
 	checkModuleCaseList(t, want)
-	all := os.Getenv("CLSP_MODULES") == "1"
-	matched := map[string]bool{}
-	mismatched := map[string]bool{}
 	for _, c := range want {
-		name := moduleCaseName(c)
-		if !all && !modulesPassing[name] || testing.Short() && slices.Contains(c.Args, "-O") {
+		if testing.Short() && slices.Contains(c.Args, "-O") {
 			continue
 		}
-		got := runModuleCase(t, c, runModernCLI)
-		if moduleCaseMatches(got, c) {
-			matched[name] = true
-		} else {
-			mismatched[name] = true
-			compareModuleCase(t, "go-clsp", got, c)
-		}
-	}
-	for name := range modulesPassing {
-		if !matched[name] && !mismatched[name] {
-			t.Errorf("modulesPassing names %s, which is not a module case", name)
-		}
-	}
-	if all {
-		var full, extra []string
-		for name := range matched {
-			if mismatched[name] {
-				continue
-			}
-			full = append(full, name)
-			if !modulesPassing[name] {
-				extra = append(extra, name)
-			}
-		}
-		slices.Sort(extra)
-		t.Logf("%d of %d sources match; matching but not in modulesPassing: %q", len(full), len(want)/2, extra)
+		compareModuleCase(t, "go-clsp", runModuleCase(t, c, runModernCLI), c)
 	}
 }
 
@@ -403,7 +286,7 @@ func TestDifferentialModules(t *testing.T) {
 func TestModuleImportCycle(t *testing.T) {
 	c := moduleCase{Dir: localModules, Args: []string{"-i", ".", "-i", "../" + upstreamModules, "import_cycle.clsp"}}
 	got := runModuleCase(t, c, runModernCLI)
-	want := "lib/cyc_b.clinc(1):1-lib/cyc_b.clinc(1):8: import cycle: module lib.cyc_a imports itself"
+	want := "./lib/cyc_b.clinc(1):1-./lib/cyc_b.clinc(1):8: import cycle: module lib.cyc_a imports itself"
 	if got.Out != want || len(got.Files) != 0 {
 		t.Errorf("got %q, wrote %q; want %q", got.Out, got.Files, want)
 	}

@@ -8,8 +8,9 @@ directory. The second search path supplies `std/prelude.clinc`, which every
 module imports implicitly. `../modules_expected.jsonl` records what
 chialisp 0.7.0's `run` printed and wrote for each case.
 
-`lib/math.clinc` is the imported library. `lib/cyc_a.clinc` and
-`lib/cyc_b.clinc` import each other.
+`lib/math.clinc` is the imported library, `lib/bad.clinc` a library with
+an error and `lib/modern_prog.clsp` a plain modern program to import.
+`lib/cyc_a.clinc` and `lib/cyc_b.clinc` import each other.
 
 The upstream column summarizes chialisp 0.7.0's behavior. The recorded file
 is authoritative.
@@ -37,6 +38,8 @@ is authoritative.
 | `main_and_named` | a main export and a named export | got program, wanted fun |
 | `no_export` | no export | a module should have at least one export |
 | `import_empty` | `(import)` | import must import a module |
+| `import_modern_program` | importing a `*standard-cl-23*` `mod` program | compiles: `M.program` is its CLVM |
+| `import_bad_lib` | a library with a non-definition | `./lib/bad.clinc(2):1`: Namespaces must contain only definitions |
 | `const_cycle` | constants defined in terms of each other | didn't reduce to a constant value |
 | `defmacro_in_module` | `defmacro` | classic macros are deprecated in modules |
 | `namespace` | a `namespace` form written in source | parses; `N.f` isn't found |

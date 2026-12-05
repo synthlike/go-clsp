@@ -1,0 +1,3 @@
+(include *standard-cl-23*)
+(import qualified lib.modern_prog as M)
+(export (X) (a M.program (list X)))
