@@ -8,25 +8,11 @@
 package main
 
 import (
-	"encoding/hex"
 	"os"
 
-	clsp "github.com/synthlike/go-clsp"
 	"github.com/synthlike/go-clsp/internal/cli"
-	clvm "github.com/synthlike/go-clvm"
 )
 
 func main() {
-	os.Exit(cli.Main("opc", "Assemble CLVM text into hex serialized CLVM.", os.Args[1:], os.Stdout, os.Stderr,
-		func(a *clvm.Allocator, text string, _ int) (clvm.NodePtr, string, error) {
-			n, err := clsp.Assemble(a, text)
-			if err != nil {
-				return clvm.Nil, cli.Message(err), nil
-			}
-			b, err := clvm.NodeToBytes(a, n)
-			if err != nil {
-				return clvm.Nil, cli.Message(err), nil
-			}
-			return n, hex.EncodeToString(b), nil
-		}))
+	os.Exit(cli.Opc(os.Args[1:], os.Stdout, os.Stderr))
 }

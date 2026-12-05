@@ -8,21 +8,11 @@
 package main
 
 import (
-	"errors"
 	"os"
 
-	clsp "github.com/synthlike/go-clsp"
 	"github.com/synthlike/go-clsp/internal/cli"
-	clvm "github.com/synthlike/go-clvm"
 )
 
 func main() {
-	os.Exit(cli.Main("opd", "Disassemble hex serialized CLVM into text.", os.Args[1:], os.Stdout, os.Stderr,
-		func(a *clvm.Allocator, text string, opVersion int) (clvm.NodePtr, string, error) {
-			n, err := clsp.DecodeHex(a, text)
-			if err != nil {
-				return clvm.Nil, "", errors.New(cli.Message(err))
-			}
-			return n, clsp.Disassemble(a, n, opVersion), nil
-		}))
+	os.Exit(cli.Opd(os.Args[1:], os.Stdout, os.Stderr))
 }
