@@ -1,0 +1,4 @@
+(
+  (defconstant ONE 1)
+  (defun double (N) (* N 2))
+)
