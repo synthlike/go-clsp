@@ -92,6 +92,16 @@ func TestCompileAPI(t *testing.T) {
 	}
 }
 
+func TestMissingInclude(t *testing.T) {
+	a := clvm.NewAllocator()
+	c := NewCompiler()
+	c.SearchPaths = []string{t.TempDir()}
+	_, err := c.Compile(a, "(mod (X) (include cat_truths.clib) X)")
+	if err == nil || !strings.Contains(err.Error(), "can't open file cat_truths.clib") {
+		t.Errorf("error %v, want one naming cat_truths.clib", err)
+	}
+}
+
 func TestCompileModern(t *testing.T) {
 	a := clvm.NewAllocator()
 	c := NewCompiler()
