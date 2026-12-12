@@ -504,12 +504,19 @@ func writeHexFile(opts *Opts, target string, code *SExp) error {
 	if err != nil {
 		return err
 	}
+	data := []byte(hex.EncodeToString(b))
+	if opts.WriteFile != nil {
+		if err := opts.WriteFile(target, data); err != nil {
+			return errAt(StartOf(opts.Filename), fmt.Sprintf("could not write output file %s for %s, error %v", target, opts.Filename, err))
+		}
+		return nil
+	}
 	if dir := filepath.Dir(target); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return errAt(StartOf(opts.Filename), fmt.Sprintf("could not write output file %s for %s, error %v", target, opts.Filename, err))
 		}
 	}
-	if err := os.WriteFile(target, []byte(hex.EncodeToString(b)), 0o644); err != nil {
+	if err := os.WriteFile(target, data, 0o644); err != nil {
 		return errAt(StartOf(opts.Filename), fmt.Sprintf("could not write output file %s for %s, error %v", target, opts.Filename, err))
 	}
 	return nil

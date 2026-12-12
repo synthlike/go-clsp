@@ -2,6 +2,8 @@ package clsp
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -188,5 +190,33 @@ func TestDefconstFunctionNoOverflow(t *testing.T) {
 	var ce *modern.CompileErr
 	if !errors.As(err, &ce) || !strings.Contains(ce.Msg, "circular constant definition C") {
 		t.Errorf("got %v, want circular constant definition error", err)
+	}
+}
+
+func TestCompilerWriteFile(t *testing.T) {
+	inc := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(inc, "std"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inc, "std", "prelude.clinc"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	written := map[string]string{}
+	a := clvm.NewAllocator()
+	c := NewCompiler(inc)
+	c.SourceFile = filepath.Join(inc, "main.clsp")
+	c.WriteFile = func(path string, data []byte) error {
+		written[path] = string(data)
+		return nil
+	}
+	if _, err := c.Compile(a, "(include *standard-cl-23*) (export (X) (+ X 1))"); err != nil {
+		t.Fatal(err)
+	}
+	wantPath := filepath.Join(inc, "main.hex")
+	if _, ok := written[wantPath]; !ok {
+		t.Fatalf("expected WriteFile for %s, got %v", wantPath, written)
+	}
+	if _, err := os.Stat(wantPath); !os.IsNotExist(err) {
+		t.Errorf("expected %s not to be written to disk", wantPath)
 	}
 }

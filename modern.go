@@ -66,6 +66,9 @@ func (c *Compiler) CompileModern(source, dialect string, optimize bool) (*modern
 		return nil, &SyntaxError{Msg: "not a modern dialect: " + dialect}
 	}
 	opts := modern.NewOpts(c.sourceFile()).WithIncludeDirs(c.SearchPaths)
+	if c.WriteFile != nil {
+		opts = opts.WithWriteFile(c.WriteFile)
+	}
 	opts = modern.OptsForDialect(opts, d, optimize)
 	symbols := map[string]string{}
 	res, err := modern.CompileFile(opts, source, symbols, optimize)

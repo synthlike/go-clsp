@@ -54,6 +54,9 @@ type Opts struct {
 	StartEnv          *SExp
 	DisassemblyVer    int // -1 for none
 	Dialect           AcceptedDialect
+	// WriteFile, if non-nil, is called instead of writing module .hex files
+	// to disk.
+	WriteFile func(path string, data []byte) error
 
 	codeGenerator    *PrimaryCodegen
 	primMap          map[string]*SExp
@@ -104,6 +107,13 @@ func NewOpts(filename string) *Opts {
 }
 
 func (o *Opts) clone() *Opts { c := *o; return &c }
+
+// WithWriteFile returns opts using fn to write compiled module .hex files.
+func (o *Opts) WithWriteFile(fn func(path string, data []byte) error) *Opts {
+	c := o.clone()
+	c.WriteFile = fn
+	return c
+}
 
 func (o *Opts) withStdenv(v bool) *Opts             { c := o.clone(); c.Stdenv = v; return c }
 func (o *Opts) withDialect(d AcceptedDialect) *Opts { c := o.clone(); c.Dialect = d; return c }

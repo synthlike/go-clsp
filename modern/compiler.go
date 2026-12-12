@@ -1,3 +1,10 @@
+// Package modern implements the modern Chialisp compiler (steppings 21–26
+// and modules), ported from clvm_tools_rs.
+//
+// Features that delegate to the classic toolchain (embed-file hex, classic
+// optimization passes, and compile-file of classic programs) use
+// DecodeHexHook, ClassicOptimizeHook, and ClassicCompileHook, which are
+// installed automatically when github.com/synthlike/go-clsp is imported.
 package modern
 
 import (

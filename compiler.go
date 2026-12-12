@@ -34,6 +34,9 @@ type Compiler struct {
 	// stepping 23 always run their own optimizer; Optimize adds the
 	// classic optimizer's pass over the result.
 	Optimize bool
+	// WriteFile, if non-nil, intercepts the .hex files written when
+	// compiling module-style Chialisp instead of writing them to disk.
+	WriteFile func(path string, data []byte) error
 
 	// Symbols collects the symbol table (tree hash of each compiled
 	// function or constant, in hex, to its name) of the mods compiled.
