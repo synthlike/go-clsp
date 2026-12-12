@@ -1044,7 +1044,13 @@ func generateComplexConstantBody(ctx *compileContext, cg *PrimaryCodegen, opts *
 		c.modulePhase = phase
 		return generateModuleConstantBody(ctx, c, opts.withModulePhase(phase), program, h, defc)
 	}
-	ev := newBodyEvaluator(opts.withModulePhase(nil), program.Helpers)
+	name := string(defc.Name)
+	for _, active := range opts.evaluatingConsts {
+		if active == name {
+			return nil, errAt(defc.Loc, fmt.Sprintf("circular constant definition %s", decodeString(defc.Name)))
+		}
+	}
+	ev := newBodyEvaluator(opts.withModulePhase(nil).withEvaluatingConst(name), program.Helpers)
 	r, err := ev.shrinkBodyform(ctx, NewNil(defc.Loc), map[string]*BodyForm{}, defc.Body, false, evalStackLimit)
 	if err != nil {
 		return nil, err

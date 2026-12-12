@@ -180,3 +180,13 @@ func TestConcurrentModernCompile(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestDefconstFunctionNoOverflow(t *testing.T) {
+	a := clvm.NewAllocator()
+	c := NewCompiler()
+	_, err := c.Compile(a, "(mod () (include *standard-cl-23*) (defun F (A) A) (defconst C F) C)")
+	var ce *modern.CompileErr
+	if !errors.As(err, &ce) || !strings.Contains(ce.Msg, "circular constant definition C") {
+		t.Errorf("got %v, want circular constant definition error", err)
+	}
+}

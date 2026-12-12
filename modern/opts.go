@@ -55,9 +55,10 @@ type Opts struct {
 	DisassemblyVer    int // -1 for none
 	Dialect           AcceptedDialect
 
-	codeGenerator *PrimaryCodegen
-	primMap       map[string]*SExp
-	modulePhase   *ModulePhase
+	codeGenerator    *PrimaryCodegen
+	primMap          map[string]*SExp
+	modulePhase      *ModulePhase
+	evaluatingConsts []string
 }
 
 type modulePhaseKind uint8
@@ -118,6 +119,11 @@ func (o *Opts) withCodeGenerator(g *PrimaryCodegen) *Opts {
 }
 func (o *Opts) withPrimMap(m map[string]*SExp) *Opts { c := o.clone(); c.primMap = m; return c }
 func (o *Opts) withModulePhase(p *ModulePhase) *Opts { c := o.clone(); c.modulePhase = p; return c }
+func (o *Opts) withEvaluatingConst(name string) *Opts {
+	c := o.clone()
+	c.evaluatingConsts = append(append([]string(nil), o.evaluatingConsts...), name)
+	return c
+}
 
 // readNewFile finds an included file: the built-in *macros* and dialect
 // preludes, or a file in the include directories.
