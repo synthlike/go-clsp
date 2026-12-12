@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	clvm "github.com/synthlike/go-clvm"
 )
@@ -563,16 +564,20 @@ func compileModule(ctx *compileContext, opts *Opts, standalone stringSet, progra
 // hash of its argument.
 const sha256treeProgram = "(2 (1 2 (3 (7 5) (1 11 (1 . 2) (2 2 (4 2 (4 9 ()))) (2 2 (4 2 (4 13 ())))) (1 11 (1 . 1) 5)) 1) (4 (1 2 (3 (7 5) (1 11 (1 . 2) (2 2 (4 2 (4 9 ()))) (2 2 (4 2 (4 13 ())))) (1 11 (1 . 1) 5)) 1) 1))"
 
-// formHashExpression is form_hash_expression: the tree hash of inner.
-func formHashExpression(inner *BodyForm) *BodyForm {
+var sha256treeSexp = sync.OnceValue(func() *SExp {
 	parsed, err := ParseSexp(StartOf("*sha256tree*"), []byte(sha256treeProgram), 0)
 	if err != nil {
 		panic(err)
 	}
+	return parsed[0]
+})
+
+// formHashExpression is form_hash_expression: the tree hash of inner.
+func formHashExpression(inner *BodyForm) *BodyForm {
 	l := inner.Loc()
 	return callForm(l, []*BodyForm{
 		valueForm(NewInt(l, 2)),
-		quotedForm(parsed[0]),
+		quotedForm(sha256treeSexp()),
 		callForm(l, []*BodyForm{valueForm(NewInt(l, 4)), inner, quotedForm(NewNil(l))}, nil),
 	}, nil)
 }

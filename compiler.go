@@ -3,6 +3,7 @@ package clsp
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -45,8 +46,9 @@ type Compiler struct {
 	printsDropped int
 	depth         int
 	// optDepth counts nested optimizer calls, across nested runs
-	optDepth int
-	state    map[*clvm.Allocator]*allocState
+	optDepth  int
+	lastAlloc *clvm.Allocator
+	lastState *allocState
 }
 
 // allocState holds what the compiler keeps for nodes of one allocator: the
@@ -61,15 +63,11 @@ type allocState struct {
 }
 
 func (c *Compiler) allocState(a *clvm.Allocator) *allocState {
-	if c.state == nil {
-		c.state = map[*clvm.Allocator]*allocState{}
+	if c.lastAlloc != a || c.lastState == nil {
+		c.lastAlloc = a
+		c.lastState = &allocState{optByNode: map[clvm.NodePtr]clvm.NodePtr{}, optByHash: map[[32]byte]clvm.NodePtr{}}
 	}
-	st, ok := c.state[a]
-	if !ok {
-		st = &allocState{optByNode: map[clvm.NodePtr]clvm.NodePtr{}, optByHash: map[[32]byte]clvm.NodePtr{}}
-		c.state[a] = st
-	}
-	return st
+	return c.lastState
 }
 
 // NewCompiler returns a compiler with the given include search paths.
@@ -370,16 +368,5 @@ func (c *Compiler) opSetSymbolTable(a *clvm.Allocator, args clvm.NodePtr) (clvm.
 
 func (c *Compiler) gensym(name string) string {
 	c.gensymCount++
-	return name + "_$_" + itoa(c.gensymCount)
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b []byte
-	for ; n > 0; n /= 10 {
-		b = append([]byte{byte('0' + n%10)}, b...)
-	}
-	return string(b)
+	return name + "_$_" + strconv.Itoa(c.gensymCount)
 }
