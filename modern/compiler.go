@@ -225,9 +225,7 @@ func sha256Concat(parts ...[]byte) []byte {
 
 // ToClvm converts a compiled program to a CLVM node.
 func ToClvm(a *clvm.Allocator, s *SExp) (clvm.NodePtr, error) {
-	compileMu.Lock()
-	defer compileMu.Unlock()
-	return convertToClvm(a, s)
+	return convertToClvmWith(a, s, true)
 }
 
 // BuildSymbolTable adds the location of every subtree of code to m, keyed
@@ -250,7 +248,7 @@ func BuildSymbolTable(m map[string]string, code *SExp) []byte {
 	case QuotedString:
 		return BuildSymbolTable(m, NewAtom(code.Loc, code.Bytes))
 	case Integer:
-		return BuildSymbolTable(m, NewAtom(code.Loc, integerAtomBytes(code.Int)))
+		return BuildSymbolTable(m, NewAtom(code.Loc, integerAtomBytesWith(code.Int, true)))
 	}
 	return BuildSymbolTable(m, NewAtom(code.Loc, nil))
 }

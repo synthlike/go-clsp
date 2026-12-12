@@ -13,19 +13,18 @@ func init() {
 	modern.ClassicOptimizeHook = func(a *clvm.Allocator, n clvm.NodePtr) (clvm.NodePtr, error) {
 		return NewCompiler().optimizeSexp(a, n)
 	}
-	modern.ClassicCompileHook = func(searchPaths []string, filename, text string) (*modern.SExp, error) {
-		a := clvm.NewAllocator()
+	modern.ClassicCompileHook = func(a *clvm.Allocator, searchPaths []string, filename, text string) (clvm.NodePtr, error) {
 		c := NewCompiler(searchPaths...)
 		c.SourceFile = filename
 		prog, err := Assemble(a, text)
 		if err != nil {
-			return nil, classicCompileError(err)
+			return clvm.Nil, classicCompileError(err)
 		}
 		_, r, err := c.Run(a, prog, clvm.Nil, Stage2, 0)
 		if err != nil {
-			return nil, classicCompileError(err)
+			return clvm.Nil, classicCompileError(err)
 		}
-		return modern.ConvertFromClvm(a, modern.StartOf(filename), r), nil
+		return r, nil
 	}
 }
 

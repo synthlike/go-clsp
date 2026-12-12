@@ -70,7 +70,7 @@ func cseDetect(fe *BodyForm) ([]cseDetectionRaw, error) {
 		if getComBody(form) != nil || isConstantForm(form) {
 			return "", false, nil
 		}
-		return string(Sha256tree(form.ToSexp())), true, nil
+		return string(sha256tree(form.ToSexp())), true, nil
 	}, fe)
 	if err != nil {
 		return nil, err

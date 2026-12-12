@@ -320,7 +320,7 @@ func runOptimizer(r *SExp) (*SExp, error) {
 	if err != nil {
 		return nil, errAt(r.Loc, evalErrText(err))
 	}
-	return ConvertFromClvm(a, r.Loc, o), nil
+	return convertFromClvm(a, r.Loc, o), nil
 }
 
 // existingStrategy optimizes as clvm_tools_rs does for steppings 21 and 22

@@ -161,16 +161,27 @@ func evalArgs(head, sexp0, context *SExp, parent *runStep) (*runStep, error) {
 	return &runStep{kind: stepOp, sexp: head, context: context, tail: sexp, rest: list, hasRest: true, parent: parent}, nil
 }
 
-// integerAtomBytes is how an Integer becomes CLVM atom bytes.
-func integerAtomBytes(v *big.Int) []byte {
-	if newStyleInt && v.Sign() == 0 {
+// integerAtomBytesWith is how an Integer becomes CLVM atom bytes.
+func integerAtomBytesWith(v *big.Int, intFix bool) []byte {
+	if intFix && v.Sign() == 0 {
 		return nil
 	}
 	return u8FromNumber(v)
 }
 
-// convertToClvm converts an s-expression to a CLVM node.
+// integerAtomBytes is how an Integer becomes CLVM atom bytes under the
+// current compilation's newStyleInt setting.
+func integerAtomBytes(v *big.Int) []byte {
+	return integerAtomBytesWith(v, newStyleInt)
+}
+
+// convertToClvm converts an s-expression to a CLVM node under the current
+// compilation's newStyleInt setting.
 func convertToClvm(a *clvm.Allocator, s *SExp) (clvm.NodePtr, error) {
+	return convertToClvmWith(a, s, newStyleInt)
+}
+
+func convertToClvmWith(a *clvm.Allocator, s *SExp, intFix bool) (clvm.NodePtr, error) {
 	switch s.Kind {
 	case Nil:
 		return clvm.Nil, nil
@@ -181,17 +192,17 @@ func convertToClvm(a *clvm.Allocator, s *SExp) (clvm.NodePtr, error) {
 		}
 		return n, nil
 	case Integer:
-		n, err := a.NewAtom(integerAtomBytes(s.Int))
+		n, err := a.NewAtom(integerAtomBytesWith(s.Int, intFix))
 		if err != nil {
 			return clvm.Nil, runErr(s.Loc, fmt.Sprintf("failed to alloc integer %s", s))
 		}
 		return n, nil
 	}
-	f, err := convertToClvm(a, s.First)
+	f, err := convertToClvmWith(a, s.First, intFix)
 	if err != nil {
 		return clvm.Nil, err
 	}
-	r, err := convertToClvm(a, s.Rest)
+	r, err := convertToClvmWith(a, s.Rest, intFix)
 	if err != nil {
 		return clvm.Nil, err
 	}
@@ -205,8 +216,16 @@ func convertToClvm(a *clvm.Allocator, s *SExp) (clvm.NodePtr, error) {
 // ConvertFromClvm converts a CLVM node to an s-expression located at loc,
 // choosing integers for atoms in canonical integer form.
 func ConvertFromClvm(a *clvm.Allocator, loc Srcloc, n clvm.NodePtr) *SExp {
+	return convertFromClvmWith(a, loc, n, true)
+}
+
+func convertFromClvm(a *clvm.Allocator, loc Srcloc, n clvm.NodePtr) *SExp {
+	return convertFromClvmWith(a, loc, n, newStyleInt)
+}
+
+func convertFromClvmWith(a *clvm.Allocator, loc Srcloc, n clvm.NodePtr, intFix bool) *SExp {
 	if f, r, ok := a.Pair(n); ok {
-		return NewCons(loc, ConvertFromClvm(a, loc, f), ConvertFromClvm(a, loc, r))
+		return NewCons(loc, convertFromClvmWith(a, loc, f, intFix), convertFromClvmWith(a, loc, r, intFix))
 	}
 	data := append([]byte(nil), a.Atom(n)...)
 	if len(data) == 0 {
@@ -214,12 +233,12 @@ func ConvertFromClvm(a *clvm.Allocator, loc Srcloc, n clvm.NodePtr) *SExp {
 	}
 	i := numberFromU8(data)
 	if string(u8FromNumber(i)) == string(data) {
-		if newStyleInt && len(data) == 1 && data[0] == 0 {
+		if intFix && len(data) == 1 && data[0] == 0 {
 			return NewQuoted(loc, 'x', data)
 		}
 		return NewInteger(loc, i)
 	}
-	if newStyleInt && !printable(data, true) {
+	if intFix && !printable(data, true) {
 		return NewQuoted(loc, 'x', data)
 	}
 	return NewAtom(loc, data)
@@ -262,7 +281,7 @@ func (ev *evaluator) applyOp(l Srcloc, head, args *SExp) (*SExp, error) {
 	if err != nil {
 		return nil, runErr(head.Loc, fmt.Sprintf("%s in %s %s", evalErrText(err), app, wrapped))
 	}
-	return ConvertFromClvm(ev.a, head.Loc, r.Node), nil
+	return convertFromClvm(ev.a, head.Loc, r.Node), nil
 }
 
 // atomValue is an atom's numeric value.
@@ -500,17 +519,25 @@ func sha256treeFromAtom(v []byte) []byte {
 
 // Sha256tree is the tree hash of an s-expression.
 func Sha256tree(s *SExp) []byte {
+	return sha256treeWith(s, true)
+}
+
+func sha256tree(s *SExp) []byte {
+	return sha256treeWith(s, newStyleInt)
+}
+
+func sha256treeWith(s *SExp, intFix bool) []byte {
 	switch s.Kind {
 	case Cons:
 		h := sha256.New()
 		h.Write([]byte{2})
-		h.Write(Sha256tree(s.First))
-		h.Write(Sha256tree(s.Rest))
+		h.Write(sha256treeWith(s.First, intFix))
+		h.Write(sha256treeWith(s.Rest, intFix))
 		return h.Sum(nil)
 	case Nil:
 		return sha256treeFromAtom(nil)
 	case Integer:
-		return sha256treeFromAtom(integerAtomBytes(s.Int))
+		return sha256treeFromAtom(integerAtomBytesWith(s.Int, intFix))
 	}
 	return sha256treeFromAtom(s.Bytes)
 }

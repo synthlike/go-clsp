@@ -524,7 +524,7 @@ func withExtension(path, ext string) string {
 }
 
 func exportSummary(loc Srcloc, tail *SExp, shortname []byte, code *SExp) ([]byte, *SExp) {
-	hash := Sha256tree(code)
+	hash := sha256tree(code)
 	return hash, NewCons(loc, NewCons(loc, NewAtom(loc, shortname), NewQuoted(loc, 'x', hash)), tail)
 }
 
@@ -635,7 +635,7 @@ func populateExportMap(exportMap map[string]*SExp, opts *Opts, code *SExp) error
 		if first := result.First; first.Kind == Cons {
 			if name := first.First.Atomize(); name.Kind == Atom {
 				value := first.Rest
-				exportMap[string(name.Bytes)+"_hash"] = NewAtom(value.Loc, Sha256tree(value))
+				exportMap[string(name.Bytes)+"_hash"] = NewAtom(value.Loc, sha256tree(value))
 				exportMap[string(name.Bytes)] = value
 			}
 		}
@@ -741,7 +741,7 @@ func compileNamedExports(ctx *compileContext, opts *Opts, standalone stringSet, 
 	for _, n := range names {
 		value := exportMap[n]
 		path := hexOutputPath(opts.Filename, decodeString([]byte(n)))
-		m := ModuleComponent{Shortname: []byte(n), Filename: path, Content: value, Hash: Sha256tree(value)}
+		m := ModuleComponent{Shortname: []byte(n), Filename: path, Content: value, Hash: sha256tree(value)}
 		out.Summary = NewCons(loc, NewCons(loc, NewAtom(loc, m.Shortname), NewQuoted(loc, 'x', m.Hash)), out.Summary)
 		if err := writeHexFile(opts, path, value); err != nil {
 			return nil, err

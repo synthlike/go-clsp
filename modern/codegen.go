@@ -102,7 +102,7 @@ func (c *PrimaryCodegen) addInline(name []byte, v *InlineFunction) *PrimaryCodeg
 func (c *PrimaryCodegen) addDefun(name []byte, args *SExp, v *DefunCall, leftEnv bool) *PrimaryCodegen {
 	n := c.copy()
 	n.defuns[string(name)] = v
-	hash := hex.EncodeToString(Sha256tree(v.Code))
+	hash := hex.EncodeToString(sha256tree(v.Code))
 	sname := decodeString(name)
 	if prev, ok := n.functionSymbols[hash]; ok && prev != sname {
 		n.functionSymbols[hash+"_ambiguous"] = "1"

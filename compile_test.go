@@ -3,6 +3,7 @@ package clsp
 import (
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	clvm "github.com/synthlike/go-clvm"
@@ -149,4 +150,33 @@ func TestDebugPrint(t *testing.T) {
 	if got := Disassemble(a, r, 2); got != "(() . 3)" || len(prints) != 1 || prints[0].String() != "here: (q 2)" || dropped != 0 {
 		t.Errorf("got %s, prints %v", got, prints)
 	}
+}
+
+func TestConcurrentModernCompile(t *testing.T) {
+	dialects := []string{"*standard-cl-21*", "*standard-cl-23*", "*standard-cl-25*"}
+	var wg sync.WaitGroup
+	for _, d := range dialects {
+		wg.Add(1)
+		go func(dialect string) {
+			defer wg.Done()
+			src := "(mod (X) (include " + dialect + ") (+ X 0))"
+			for range 5 {
+				a := clvm.NewAllocator()
+				c := NewCompiler()
+				res, err := c.CompileModern(src, dialect, false)
+				if err != nil {
+					t.Errorf("%s: %v", dialect, err)
+					return
+				}
+				_ = modern.Sha256tree(res)
+				n, err := modern.ToClvm(a, res)
+				if err != nil {
+					t.Errorf("%s ToClvm: %v", dialect, err)
+					return
+				}
+				_ = modern.ConvertFromClvm(a, modern.StartOf("test"), n)
+			}
+		}(d)
+	}
+	wg.Wait()
 }

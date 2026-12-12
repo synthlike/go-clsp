@@ -220,7 +220,7 @@ func hexToModernSexp(loc Srcloc, text string) (*SExp, error) {
 		if f, r, ok := a.Pair(n); ok {
 			return NewCons(loc, conv(f), conv(r))
 		}
-		return ConvertFromClvm(a, loc, n)
+		return convertFromClvm(a, loc, n)
 	}
 	return conv(n), nil
 }
@@ -809,7 +809,7 @@ func (p *preprocessor) importNewModule(loc, kw, nl Srcloc, includes *[]IncludeDe
 // ClassicCompileHook compiles classic Chialisp text read from filename,
 // searching searchPaths for its includes. The root package sets it; its
 // errors are a *ClassicCompileError.
-var ClassicCompileHook func(searchPaths []string, filename, text string) (*SExp, error)
+var ClassicCompileHook func(a *clvm.Allocator, searchPaths []string, filename, text string) (clvm.NodePtr, error)
 
 // ClassicCompileError is a failure of the classic compiler, as
 // clvm_tools_rs's CompileError::Classic holds it: the node it names, by
@@ -837,7 +837,12 @@ func (p *preprocessor) compileClvmText(filename, text string) (*SExp, error) {
 		if ClassicCompileHook == nil {
 			return nil, &ClassicCompileError{NodeType: "SmallAtom", Msg: "no classic compiler"}
 		}
-		return ClassicCompileHook(p.subcompileOpts.IncludeDirs, filename, text)
+		a := clvm.NewAllocator()
+		r, err := ClassicCompileHook(a, p.subcompileOpts.IncludeDirs, filename, text)
+		if err != nil {
+			return nil, err
+		}
+		return convertFromClvm(a, StartOf(filename), r), nil
 	}
 	opts := OptsForDialect(p.subcompileOpts, dialect, optimize)
 	res, mod, err := compileFileMaybeOpt(opts, text, map[string]string{}, optimize)
@@ -911,7 +916,7 @@ func (p *preprocessor) importProgram(includes *[]IncludeDesc, filename string, c
 	programConstants := func(compiled *SExp) []*SExp {
 		return []*SExp{
 			makeConstant([]byte("program"), compiled),
-			makeConstant([]byte("program_hash"), NewQuoted(srcloc, 'x', Sha256tree(compiled))),
+			makeConstant([]byte("program_hash"), NewQuoted(srcloc, 'x', sha256tree(compiled))),
 		}
 	}
 	if !isModule {
