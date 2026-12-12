@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	clsp "github.com/synthlike/go-clsp"
+	"github.com/synthlike/go-clsp/modern"
 	clvm "github.com/synthlike/go-clvm"
 )
 
@@ -90,8 +91,10 @@ func parseArgs(args []string) (*options, error) {
 		case "-s", "--stage":
 			if v, err = value(); err == nil {
 				switch v {
-				case "0", "1", "2":
+				case "0", "2":
 					o.stage, _ = strconv.Atoi(v)
+				case "1":
+					err = fmt.Errorf("unsupported stage: %s", v)
 				default:
 					err = fmt.Errorf("Unknown stage: %s", v)
 				}
@@ -288,7 +291,30 @@ func runModern(c *clsp.Compiler, o *options, source, dialect string, out io.Writ
 		return 0
 	}
 	writeSymbols(c, o)
-	fmt.Fprint(out, res.String())
+	switch {
+	case o.dump:
+		a := clvm.NewAllocator()
+		n, err := modern.ToClvm(a, res)
+		if err != nil {
+			fmt.Fprintf(out, "FAIL: %s\n", err)
+			if o.failOnError {
+				return 1
+			}
+			return 0
+		}
+		b, err := clvm.NodeToBytes(a, n)
+		if err != nil {
+			fmt.Fprintf(out, "FAIL: %s\n", err)
+			if o.failOnError {
+				return 1
+			}
+			return 0
+		}
+		fmt.Fprintln(out, hex.EncodeToString(b))
+	case o.quiet:
+	default:
+		fmt.Fprint(out, res.String())
+	}
 	return 0
 }
 

@@ -167,3 +167,16 @@ func TestDifferentialModern(t *testing.T) {
 		}
 	}
 }
+
+func TestRunOptions(t *testing.T) {
+	prog := "(mod (X) (include *standard-cl-23*) (+ X 1))"
+	if got := runModernCLI([]string{"-d", prog}); got != "ff10ff02ffff010180\n" {
+		t.Errorf("run -d modern = %q, want %q", got, "ff10ff02ffff010180\n")
+	}
+	if got := runModernCLI([]string{"--quiet", prog}); got != "" {
+		t.Errorf("run --quiet modern = %q, want empty", got)
+	}
+	if got := runModernCLI([]string{"-s", "1", "(+ 1 2)"}); !strings.Contains(got, "FAIL: unsupported stage: 1") {
+		t.Errorf("run -s 1 = %q, want unsupported stage error", got)
+	}
+}
