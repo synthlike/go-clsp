@@ -35,7 +35,7 @@ not implemented yet.
 Add go-clsp to a Go 1.27 or later module.
 
 ```console
-$ go get github.com/synthlike/go-clsp@v0.2.0
+$ go get github.com/synthlike/go-clsp@v0.3.0
 ```
 
 ```go
@@ -70,7 +70,7 @@ and their tree hashes. See the [module examples](docs/chialisp.md#modules).
 
 | Area | API |
 | --- | --- |
-| Compiling | `NewCompiler(searchPaths...)`, `Compile` (source text, classic or modern), `Run` (what the `run` tool does for classic programs, with its cost accounting); `Compiler.SourceFile`, `OperatorsVersion`, `ExtraSymbols`, `Optimize` |
+| Compiling | `NewCompiler(searchPaths...)`, `Compile` (source text, classic or modern), `Run` (what the `run` tool does for classic programs, with its cost accounting); `Compiler.SourceFile`, `OperatorsVersion`, `ExtraSymbols`, `Optimize`, `WriteFile` |
 | Results | `Compiler.Symbols` (tree hash to name for compiled functions and constants), `TakePrints` (runtime prints) |
 | Text | `Assemble`, `Disassemble` (operator keywords for an operator version), `DisassembleData`, `KeywordToAtom`, `KeywordFromAtom` |
 | Hex | `DecodeHex` (the classic tools' lenient hex reader) |
